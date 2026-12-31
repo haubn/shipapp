@@ -103,12 +103,13 @@ cargo clippy --workspace --all-targets
 
 ## GitHub Actions (CI & Release)
 
-Dự án đã cấu hình sẵn 2 workflow tự động build cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)**:
+Dự án đã cấu hình sẵn 2 workflow tự động build cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)** trên **3 runner** (giảm tải hàng đợi macOS):
 
 - **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Chạy khi push lên `main`, mở Pull Request hoặc kích hoạt thủ công (`workflow_dispatch`).
-  - `lint-and-test`: chạy `cargo clippy --workspace --all-targets -- -D warnings` và `cargo test -p shipapp-core --release --locked` trên `ubuntu-latest`.
-  - `build`: build bản release cho 4 target (`aarch64-apple-darwin` trên `macos-latest`, `x86_64-apple-darwin` trên `macos-15-intel`, `x86_64-pc-windows-msvc` trên `windows-latest`, `x86_64-unknown-linux-gnu` trên `ubuntu-latest`), chạy smoke-test CLI (`init-demo` + `validate`) và upload artifact kèm checksum `.sha256` (macOS đóng gói `ShipApp.app` trong `.tar.gz`, Linux `.tar.gz`, Windows `.zip`).
-- **[.github/workflows/release.yml](.github/workflows/release.yml)**: Chạy khi push tag `v*` (hoặc `workflow_dispatch`), build cùng 4 target kèm version trong `Info.plist`, tạo `SHA256SUMS.txt` và tự động phát hành **GitHub Release**:
+  - `lint-and-test`: chạy `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked` và `cargo test -p shipapp-app --locked` trên `ubuntu-latest`.
+  - `build`: build bản release trên 3 runner (`macos-15` build native `aarch64-apple-darwin` và cross-compile `x86_64-apple-darwin` kèm kiểm tra `lipo -archs`; `windows-latest` cho `x86_64-pc-windows-msvc`; `ubuntu-latest` cho `x86_64-unknown-linux-gnu`), chạy smoke-test CLI và upload artifact kèm checksum `.sha256` (macOS đóng gói `ShipApp.app` trong `.tar.gz`, Linux `.tar.gz`, Windows `.zip`).
+  - Khi kích hoạt thủ công qua `workflow_dispatch`, có thể chọn pool runner macOS (`macos_runner`: `macos-15`, `macos-26`, `macos-latest`, `self-hosted`).
+- **[.github/workflows/release.yml](.github/workflows/release.yml)**: Chạy khi push tag `v*` (hoặc `workflow_dispatch` kèm tùy chọn `macos_runner`), dùng cùng cấu hình 3 runner để xuất cả 4 gói release kèm version trong `Info.plist`, tạo `SHA256SUMS.txt` và tự động phát hành **GitHub Release**:
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
