@@ -1,0 +1,1645 @@
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, WindowExt};
+use gpui_kit::{
+    App, AppContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage, Styled,
+    StyledImage, Subscription, Window, div, px,
+};
+use shipapp_core::{
+    BackgroundStyle, DeviceTarget, ExportProgress, ExportSummary, HexColor, IconMask, RenderEngine,
+    ShipProject, UiLang, ValidationReport, export_project, load_project,
+    make_relative_if_possible, save_project, validate_project,
+};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::actions::{
+    AddSlideAction, DuplicateSlideAction, ExportAction, NewAction, NextSlideAction, OpenAction,
+    PrevSlideAction, RedoAction, SaveAction, SaveAsAction, TabAppIconAction, TabExportAction,
+    TabFeatureGraphicAction, TabScreenshotsAction, ToggleLangAction, ToggleStorefrontAction,
+    ToggleThemeAction, UndoAction, ZoomInAction, ZoomOutAction, ZoomResetAction,
+};
+use crate::history::UndoHistory;
+use crate::preview::pixmap_to_render_image;
+use crate::ui::helpers::{hex_to_hsla, hsla_to_hex};
+
+pub mod export_view;
+pub mod feature_graphic_view;
+pub mod header;
+pub mod helpers;
+pub mod icon_view;
+pub mod screenshots_view;
+pub mod status_bar;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveTab {
+    Screenshots,
+    FeatureGraphic,
+    AppIcon,
+    Export,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftRailTab {
+    Slides,
+    Templates,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenshotInspectorTab {
+    Content,
+    Design,
+    Device,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FgInspectorTab {
+    Content,
+    Design,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StageMode {
+    Editor,
+    StorefrontAppStore,
+    StorefrontGooglePlay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValidationFilter {
+    All,
+    IssuesOnly,
+    PassedOnly,
+}
+
+#[derive(Default)]
+pub struct IconPreviews {
+    pub ios_squircle: Option<Arc<RenderImage>>,
+    pub raw_square: Option<Arc<RenderImage>>,
+    pub play_rounded: Option<Arc<RenderImage>>,
+    pub play_circle: Option<Arc<RenderImage>>,
+    pub adaptive_fg: Option<Arc<RenderImage>>,
+}
+
+pub struct ShipAppView {
+    pub focus_handle: FocusHandle,
+    pub project: ShipProject,
+    pub project_path: Option<PathBuf>,
+    pub dirty: bool,
+    pub ui_lang: UiLang,
+    pub dark_mode: bool,
+
+    // Studio UI state
+    pub active_tab: ActiveTab,
+    pub left_rail_tab: LeftRailTab,
+    pub screenshot_inspector_tab: ScreenshotInspectorTab,
+    pub fg_inspector_tab: FgInspectorTab,
+    pub stage_mode: StageMode,
+    pub canvas_zoom: Option<f32>,
+    pub validation_filter: ValidationFilter,
+    pub selected_slide: usize,
+    pub preview_target: DeviceTarget,
+
+    // Undo / Redo history
+    pub history: UndoHistory,
+
+    // Background rendering engine & cached images
+    pub engine: Arc<Mutex<RenderEngine>>,
+    pub main_preview: Option<Arc<RenderImage>>,
+    pub slide_thumbs: Vec<Option<Arc<RenderImage>>>,
+    pub storefront_thumbs: Vec<Option<Arc<RenderImage>>>,
+    pub feature_graphic_preview: Option<Arc<RenderImage>>,
+    pub icon_previews: IconPreviews,
+    pub preview_gen: u64,
+    pub is_rendering: bool,
+
+    // Validation & Export
+    pub validation: ValidationReport,
+    pub is_exporting: bool,
+    pub export_progress: Option<ExportProgress>,
+    pub export_progress_shared: Arc<Mutex<Option<ExportProgress>>>,
+    pub last_export_summary: Option<ExportSummary>,
+    pub export_error: Option<String>,
+
+    // Guard against recursive programmatic updates
+    pub syncing_inputs: bool,
+    _subscriptions: Vec<Subscription>,
+
+    // Text inputs (single-line) & textareas (multi-line)
+    pub app_name_input: Entity<InputState>,
+    pub bundle_id_input: Entity<InputState>,
+    pub slide_badge_input: Entity<InputState>,
+    pub slide_headline_input: Entity<TextareaState>,
+    pub slide_subtitle_input: Entity<TextareaState>,
+    pub fg_badge_input: Entity<InputState>,
+    pub fg_headline_input: Entity<TextareaState>,
+    pub fg_tagline_input: Entity<TextareaState>,
+    pub new_locale_input: Entity<InputState>,
+    pub output_dir_input: Entity<InputState>,
+
+    // Color pickers
+    pub slide_bg_primary_picker: Entity<ColorPickerState>,
+    pub slide_bg_secondary_picker: Entity<ColorPickerState>,
+    pub slide_bg_tertiary_picker: Entity<ColorPickerState>,
+    pub slide_headline_color_picker: Entity<ColorPickerState>,
+    pub slide_subtitle_color_picker: Entity<ColorPickerState>,
+    pub slide_badge_bg_picker: Entity<ColorPickerState>,
+    pub fg_bg_primary_picker: Entity<ColorPickerState>,
+    pub fg_bg_secondary_picker: Entity<ColorPickerState>,
+    pub fg_headline_color_picker: Entity<ColorPickerState>,
+    pub fg_tagline_color_picker: Entity<ColorPickerState>,
+    pub icon_bg_picker: Entity<ColorPickerState>,
+    pub icon_accent_picker: Entity<ColorPickerState>,
+
+    // Sliders
+    pub device_scale_slider: Entity<SliderState>,
+    pub device_offset_y_slider: Entity<SliderState>,
+    pub headline_scale_slider: Entity<SliderState>,
+    pub gradient_angle_slider: Entity<SliderState>,
+    pub icon_padding_slider: Entity<SliderState>,
+}
+
+impl Focusable for ShipAppView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ShipAppView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project = ShipProject::demo_project();
+        let validation = validate_project(&project, None);
+        let engine = Arc::new(Mutex::new(RenderEngine::new()));
+        let focus_handle = cx.focus_handle();
+
+        let mk_input = |window: &mut Window, cx: &mut Context<Self>, placeholder: &str| {
+            let ph = placeholder.to_string();
+            cx.new(|cx| InputState::new(window, cx).placeholder(ph))
+        };
+        let mk_textarea = |window: &mut Window, cx: &mut Context<Self>, placeholder: &str, rows: usize| {
+            let ph = placeholder.to_string();
+            cx.new(|cx| TextareaState::new(window, cx).rows(rows).placeholder(ph))
+        };
+        let mk_color = |window: &mut Window, cx: &mut Context<Self>, col: HexColor| {
+            cx.new(|cx| ColorPickerState::new(window, cx).default_value(hex_to_hsla(col)))
+        };
+
+        let app_name_input = mk_input(window, cx, "ShipApp");
+        let bundle_id_input = mk_input(window, cx, "com.example.app");
+        let slide_badge_input = mk_input(window, cx, "RA MẮT 2026");
+        let slide_headline_input = mk_textarea(window, cx, "Tiêu đề nổi bật…", 2);
+        let slide_subtitle_input = mk_textarea(window, cx, "Mô tả ngắn gọn tính năng…", 2);
+        let fg_badge_input = mk_input(window, cx, "NĂNG SUẤT");
+        let fg_headline_input = mk_textarea(window, cx, "Tiêu đề banner…", 2);
+        let fg_tagline_input = mk_textarea(window, cx, "Thông điệp ngắn…", 2);
+        let new_locale_input = mk_input(window, cx, "pt-BR, th, id…");
+        let output_dir_input = mk_input(window, cx, "./dist/store_assets");
+
+        let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
+        let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
+        let slide_bg_tertiary_picker = mk_color(window, cx, HexColor::rgb(14, 165, 233));
+        let slide_headline_color_picker = mk_color(window, cx, HexColor::WHITE);
+        let slide_subtitle_color_picker = mk_color(window, cx, HexColor::rgba(226, 232, 240, 230));
+        let slide_badge_bg_picker = mk_color(window, cx, HexColor::rgba(139, 92, 246, 90));
+        let fg_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
+        let fg_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
+        let fg_headline_color_picker = mk_color(window, cx, HexColor::WHITE);
+        let fg_tagline_color_picker = mk_color(window, cx, HexColor::rgba(226, 232, 240, 235));
+        let icon_bg_picker = mk_color(window, cx, project.icon.background_color);
+        let icon_accent_picker = mk_color(window, cx, project.icon.monogram_accent);
+
+        let device_scale_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.70)
+                .max(1.28)
+                .step(0.02)
+                .default_value(1.0)
+        });
+        let device_offset_y_slider = cx.new(|_| {
+            SliderState::new()
+                .min(-0.12)
+                .max(0.16)
+                .step(0.005)
+                .default_value(0.0)
+        });
+        let headline_scale_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.72)
+                .max(1.32)
+                .step(0.02)
+                .default_value(1.0)
+        });
+        let gradient_angle_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.0)
+                .max(360.0)
+                .step(5.0)
+                .default_value(145.0)
+        });
+        let icon_padding_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.0)
+                .max(30.0)
+                .step(1.0)
+                .default_value(12.0)
+        });
+
+        let mut subscriptions = Vec::new();
+
+        // Single-line inputs
+        let sub_input = |entity: &Entity<InputState>,
+                         cx: &mut Context<Self>,
+                         f: fn(&mut ShipAppView, String, &mut Context<ShipAppView>)| {
+            cx.subscribe(entity, move |this, state, event: &InputEvent, cx| {
+                if this.syncing_inputs {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().to_string();
+                    f(this, val, cx);
+                }
+            })
+        };
+
+        // Multi-line textareas
+        let sub_area = |entity: &Entity<TextareaState>,
+                        cx: &mut Context<Self>,
+                        f: fn(&mut ShipAppView, String, &mut Context<ShipAppView>)| {
+            cx.subscribe(entity, move |this, state, event: &InputEvent, cx| {
+                if this.syncing_inputs {
+                    return;
+                }
+                if matches!(event, InputEvent::Change) {
+                    let val = state.read(cx).value().to_string();
+                    f(this, val, cx);
+                }
+            })
+        };
+
+        // Color pickers
+        let sub_color = |entity: &Entity<ColorPickerState>,
+                         cx: &mut Context<Self>,
+                         f: fn(&mut ShipAppView, HexColor, &mut Context<ShipAppView>)| {
+            cx.subscribe(entity, move |this, _, event: &ColorPickerEvent, cx| {
+                if this.syncing_inputs {
+                    return;
+                }
+                let ColorPickerEvent::Change(Some(hsla)) = event else {
+                    return;
+                };
+                f(this, hsla_to_hex(*hsla), cx);
+            })
+        };
+
+        subscriptions.push(sub_input(&app_name_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("app_name");
+            this.project.app_name = val;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_input(&bundle_id_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("bundle_id");
+            this.project.bundle_id = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&slide_badge_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("slide_badge");
+            let loc = this.project.active_locale.clone();
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.texts.entry(loc).or_default().badge = val;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_area(&slide_headline_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("slide_headline");
+            let loc = this.project.active_locale.clone();
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.texts.entry(loc).or_default().headline = val;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_area(&slide_subtitle_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("slide_subtitle");
+            let loc = this.project.active_locale.clone();
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.texts.entry(loc).or_default().subtitle = val;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_input(&fg_badge_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("fg_badge");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .feature_graphic
+                .texts
+                .entry(loc)
+                .or_default()
+                .badge = val;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_area(&fg_headline_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("fg_headline");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .feature_graphic
+                .texts
+                .entry(loc)
+                .or_default()
+                .headline = val;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_area(&fg_tagline_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("fg_tagline");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .feature_graphic
+                .texts
+                .entry(loc)
+                .or_default()
+                .tagline = val;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_input(&output_dir_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("output_dir");
+            this.project.export.output_dir = val;
+            this.mark_dirty(cx);
+        }));
+
+        // Slide ColorPickers
+        subscriptions.push(sub_color(&slide_bg_primary_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_bg_p");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                match &mut slide.background {
+                    BackgroundStyle::Solid { color } => *color = col,
+                    BackgroundStyle::LinearGradient { start, .. } => *start = col,
+                    BackgroundStyle::MeshGlow { base, .. } => *base = col,
+                }
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&slide_bg_secondary_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_bg_s");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                match &mut slide.background {
+                    BackgroundStyle::Solid { .. } => {}
+                    BackgroundStyle::LinearGradient { end, .. } => *end = col,
+                    BackgroundStyle::MeshGlow { glow_primary, .. } => *glow_primary = col,
+                }
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&slide_bg_tertiary_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_bg_t");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                match &mut slide.background {
+                    BackgroundStyle::Solid { .. } => {}
+                    BackgroundStyle::LinearGradient { mid, .. } => *mid = Some(col),
+                    BackgroundStyle::MeshGlow { glow_secondary, .. } => *glow_secondary = col,
+                }
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&slide_headline_color_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_head_col");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.headline_color = col;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&slide_subtitle_color_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_sub_col");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.subtitle_color = col;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&slide_badge_bg_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("slide_badge_bg");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.badge_bg = col;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+
+        // Feature Graphic ColorPickers
+        subscriptions.push(sub_color(&fg_bg_primary_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("fg_bg_p");
+            match &mut this.project.feature_graphic.background {
+                BackgroundStyle::Solid { color } => *color = col,
+                BackgroundStyle::LinearGradient { start, .. } => *start = col,
+                BackgroundStyle::MeshGlow { base, .. } => *base = col,
+            }
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_color(&fg_bg_secondary_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("fg_bg_s");
+            match &mut this.project.feature_graphic.background {
+                BackgroundStyle::Solid { .. } => {}
+                BackgroundStyle::LinearGradient { end, .. } => *end = col,
+                BackgroundStyle::MeshGlow { glow_primary, .. } => *glow_primary = col,
+            }
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_color(&fg_headline_color_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("fg_head_col");
+            this.project.feature_graphic.headline_color = col;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_color(&fg_tagline_color_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("fg_tag_col");
+            this.project.feature_graphic.tagline_color = col;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+
+        // Icon ColorPickers
+        subscriptions.push(sub_color(&icon_bg_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("icon_bg");
+            this.project.icon.background_color = col;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+        subscriptions.push(sub_color(&icon_accent_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("icon_accent");
+            this.project.icon.monogram_accent = col;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+
+        // Sliders
+        let sub_slider = |entity: &Entity<SliderState>,
+                          cx: &mut Context<Self>,
+                          f: fn(&mut ShipAppView, f32, &mut Context<ShipAppView>)| {
+            cx.subscribe(entity, move |this, _, event: &SliderEvent, cx| {
+                if this.syncing_inputs {
+                    return;
+                }
+                let val = match event {
+                    SliderEvent::Change(v) | SliderEvent::Release(v) => v.end(),
+                };
+                f(this, val, cx);
+            })
+        };
+
+        subscriptions.push(sub_slider(&device_scale_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("dev_scale");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.device_scale = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&device_offset_y_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("dev_oy");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.device_offset_y = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&headline_scale_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("head_scale");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.headline_scale = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&gradient_angle_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("grad_angle");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide)
+                && let BackgroundStyle::LinearGradient { angle_deg, .. } = &mut slide.background
+            {
+                *angle_deg = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&icon_padding_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("icon_pad");
+            this.project.icon.padding_pct = v;
+            this.mark_dirty(cx);
+            this.schedule_render_all(cx);
+        }));
+
+        let mut view = Self {
+            focus_handle,
+            project,
+            project_path: None,
+            dirty: false,
+            ui_lang: UiLang::Vi,
+            dark_mode: true,
+            active_tab: ActiveTab::Screenshots,
+            left_rail_tab: LeftRailTab::Slides,
+            screenshot_inspector_tab: ScreenshotInspectorTab::Content,
+            fg_inspector_tab: FgInspectorTab::Content,
+            stage_mode: StageMode::Editor,
+            canvas_zoom: None,
+            validation_filter: ValidationFilter::All,
+            selected_slide: 0,
+            preview_target: DeviceTarget::IosPhone63,
+            history: UndoHistory::new(),
+            engine,
+            main_preview: None,
+            slide_thumbs: Vec::new(),
+            storefront_thumbs: Vec::new(),
+            feature_graphic_preview: None,
+            icon_previews: IconPreviews::default(),
+            preview_gen: 0,
+            is_rendering: false,
+            validation,
+            is_exporting: false,
+            export_progress: None,
+            export_progress_shared: Arc::new(Mutex::new(None)),
+            last_export_summary: None,
+            export_error: None,
+            syncing_inputs: false,
+            _subscriptions: subscriptions,
+            app_name_input,
+            bundle_id_input,
+            slide_badge_input,
+            slide_headline_input,
+            slide_subtitle_input,
+            fg_badge_input,
+            fg_headline_input,
+            fg_tagline_input,
+            new_locale_input,
+            output_dir_input,
+            slide_bg_primary_picker,
+            slide_bg_secondary_picker,
+            slide_bg_tertiary_picker,
+            slide_headline_color_picker,
+            slide_subtitle_color_picker,
+            slide_badge_bg_picker,
+            fg_bg_primary_picker,
+            fg_bg_secondary_picker,
+            fg_headline_color_picker,
+            fg_tagline_color_picker,
+            icon_bg_picker,
+            icon_accent_picker,
+            device_scale_slider,
+            device_offset_y_slider,
+            headline_scale_slider,
+            gradient_angle_slider,
+            icon_padding_slider,
+        };
+
+        view.sync_controls_from_model(window, cx);
+        view.schedule_render_all(cx);
+        window.focus(&view.focus_handle, cx);
+        view
+    }
+
+    pub fn project_dir(&self) -> Option<PathBuf> {
+        self.project_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    }
+
+    pub fn record_undo(&mut self) {
+        self.history.record_discrete(self.project.clone());
+    }
+
+    pub fn record_undo_coalesced(&mut self, key: &str) {
+        self.history.record_coalesced(key, self.project.clone());
+    }
+
+    pub fn perform_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(prev) = self.history.undo(self.project.clone()) {
+            self.project = prev;
+            self.selected_slide = self
+                .selected_slide
+                .min(self.project.slides.len().saturating_sub(1));
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn perform_redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.history.redo(self.project.clone()) {
+            self.project = next;
+            self.selected_slide = self
+                .selected_slide
+                .min(self.project.slides.len().saturating_sub(1));
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn zoom_in(&mut self, cx: &mut Context<Self>) {
+        let cur = self.canvas_zoom.unwrap_or(1.0);
+        self.canvas_zoom = Some((cur + 0.1).min(1.5));
+        cx.notify();
+    }
+
+    pub fn zoom_out(&mut self, cx: &mut Context<Self>) {
+        let cur = self.canvas_zoom.unwrap_or(1.0);
+        self.canvas_zoom = Some((cur - 0.1).max(0.5));
+        cx.notify();
+    }
+
+    pub fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        self.canvas_zoom = None;
+        cx.notify();
+    }
+
+    pub fn auto_contrast_current_slide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_undo();
+        if let Some(s) = self.project.slides.get_mut(self.selected_slide) {
+            if s.background.is_light_surface() {
+                s.headline_color = HexColor::rgb(15, 23, 42);
+                s.subtitle_color = HexColor::rgb(51, 65, 85);
+                s.badge_bg = HexColor::rgba(15, 23, 42, 26);
+                s.badge_text_color = HexColor::rgb(30, 41, 59);
+            } else {
+                s.headline_color = HexColor::WHITE;
+                s.subtitle_color = HexColor::rgba(226, 232, 240, 235);
+                s.badge_bg = HexColor::rgba(255, 255, 255, 48);
+                s.badge_text_color = HexColor::WHITE;
+            }
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn mark_dirty(&mut self, cx: &mut Context<Self>) {
+        self.dirty = true;
+        self.validation = validate_project(&self.project, self.project_dir().as_deref());
+        cx.notify();
+    }
+
+    pub fn refresh_validation(&mut self, cx: &mut Context<Self>) {
+        self.validation = validate_project(&self.project, self.project_dir().as_deref());
+        cx.notify();
+    }
+
+    pub fn sync_controls_from_model(&mut self, window: &mut Window, cx: &mut App) {
+        self.syncing_inputs = true;
+        let app_name = self.project.app_name.clone();
+        let bundle_id = self.project.bundle_id.clone();
+        let out_dir = self.project.export.output_dir.clone();
+        let icon_bg = self.project.icon.background_color;
+        let icon_acc = self.project.icon.monogram_accent;
+        let icon_pad = self.project.icon.padding_pct;
+
+        let loc = self.project.active_locale.clone();
+        let slide_txt = self.project.resolve_slide_text(self.selected_slide, &loc);
+        let fg_txt = self.project.resolve_banner_text(&loc);
+
+        let (bg_p, bg_s, bg_t, head_c, sub_c, badge_bg, dev_scale, dev_oy, head_scale, grad_angle) =
+            self.project
+                .slides
+                .get(self.selected_slide)
+                .map(|s| {
+                    let (p, sec, ter, ang) = match &s.background {
+                        BackgroundStyle::Solid { color } => (*color, *color, *color, 145.0),
+                        BackgroundStyle::LinearGradient {
+                            start,
+                            mid,
+                            end,
+                            angle_deg,
+                        } => (*start, *end, mid.unwrap_or(*end), *angle_deg),
+                        BackgroundStyle::MeshGlow {
+                            base,
+                            glow_primary,
+                            glow_secondary,
+                            ..
+                        } => (*base, *glow_primary, *glow_secondary, 145.0),
+                    };
+                    (
+                        p,
+                        sec,
+                        ter,
+                        s.headline_color,
+                        s.subtitle_color,
+                        s.badge_bg,
+                        s.device_scale,
+                        s.device_offset_y,
+                        s.headline_scale,
+                        ang,
+                    )
+                })
+                .unwrap_or((
+                    HexColor::rgb(13, 12, 34),
+                    HexColor::rgb(124, 58, 237),
+                    HexColor::rgb(14, 165, 233),
+                    HexColor::WHITE,
+                    HexColor::rgba(226, 232, 240, 230),
+                    HexColor::rgba(255, 255, 255, 48),
+                    1.0,
+                    0.0,
+                    1.0,
+                    145.0,
+                ));
+
+        let (fg_p, fg_s) = match &self.project.feature_graphic.background {
+            BackgroundStyle::Solid { color } => (*color, *color),
+            BackgroundStyle::LinearGradient { start, end, .. } => (*start, *end),
+            BackgroundStyle::MeshGlow {
+                base, glow_primary, ..
+            } => (*base, *glow_primary),
+        };
+        let fg_head_c = self.project.feature_graphic.headline_color;
+        let fg_tag_c = self.project.feature_graphic.tagline_color;
+
+        self.app_name_input
+            .update(cx, |s, cx| s.set_value(app_name, window, cx));
+        self.bundle_id_input
+            .update(cx, |s, cx| s.set_value(bundle_id, window, cx));
+        self.slide_badge_input
+            .update(cx, |s, cx| s.set_value(slide_txt.badge, window, cx));
+        self.slide_headline_input
+            .update(cx, |s, cx| s.set_value(slide_txt.headline, window, cx));
+        self.slide_subtitle_input
+            .update(cx, |s, cx| s.set_value(slide_txt.subtitle, window, cx));
+        self.fg_badge_input
+            .update(cx, |s, cx| s.set_value(fg_txt.badge, window, cx));
+        self.fg_headline_input
+            .update(cx, |s, cx| s.set_value(fg_txt.headline, window, cx));
+        self.fg_tagline_input
+            .update(cx, |s, cx| s.set_value(fg_txt.tagline, window, cx));
+        self.output_dir_input
+            .update(cx, |s, cx| s.set_value(out_dir, window, cx));
+
+        self.slide_bg_primary_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(bg_p), window, cx));
+        self.slide_bg_secondary_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(bg_s), window, cx));
+        self.slide_bg_tertiary_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(bg_t), window, cx));
+        self.slide_headline_color_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(head_c), window, cx));
+        self.slide_subtitle_color_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(sub_c), window, cx));
+        self.slide_badge_bg_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(badge_bg), window, cx));
+        self.fg_bg_primary_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(fg_p), window, cx));
+        self.fg_bg_secondary_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(fg_s), window, cx));
+        self.fg_headline_color_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(fg_head_c), window, cx));
+        self.fg_tagline_color_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(fg_tag_c), window, cx));
+        self.icon_bg_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(icon_bg), window, cx));
+        self.icon_accent_picker
+            .update(cx, |s, cx| s.set_value(hex_to_hsla(icon_acc), window, cx));
+
+        self.device_scale_slider
+            .update(cx, |s, cx| s.set_value(dev_scale, window, cx));
+        self.device_offset_y_slider
+            .update(cx, |s, cx| s.set_value(dev_oy, window, cx));
+        self.headline_scale_slider
+            .update(cx, |s, cx| s.set_value(head_scale, window, cx));
+        self.gradient_angle_slider
+            .update(cx, |s, cx| s.set_value(grad_angle, window, cx));
+        self.icon_padding_slider
+            .update(cx, |s, cx| s.set_value(icon_pad, window, cx));
+
+        self.syncing_inputs = false;
+    }
+
+    pub fn toggle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dark_mode = !self.dark_mode;
+        let mode = if self.dark_mode {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        };
+        Theme::change(mode, Some(window), cx);
+        cx.notify();
+    }
+
+    pub fn schedule_render_all(&mut self, cx: &mut Context<Self>) {
+        self.preview_gen = self.preview_gen.wrapping_add(1);
+        let render_gen = self.preview_gen;
+        self.is_rendering = true;
+
+        let project = self.project.clone();
+        let project_dir = self.project_dir();
+        let target = self.preview_target;
+        let selected_slide = self
+            .selected_slide
+            .min(project.slides.len().saturating_sub(1));
+        let locale = project.active_locale.clone();
+        let show_guides = project.feature_graphic.show_safe_zone_guide;
+        let storefront_target = match self.stage_mode {
+            StageMode::StorefrontGooglePlay => DeviceTarget::PlayPhonePortrait,
+            _ => DeviceTarget::IosPhone63,
+        };
+        let render_storefront = self.stage_mode != StageMode::Editor;
+        let engine = self.engine.clone();
+
+        let task = cx.background_executor().spawn(async move {
+            let mut guard = match engine.lock() {
+                Ok(g) => g,
+                Err(_) => return None,
+            };
+            let main_pm = guard
+                .render_slide(
+                    &project,
+                    selected_slide,
+                    target,
+                    &locale,
+                    project_dir.as_deref(),
+                    Some(680),
+                )
+                .ok();
+            let main_img = main_pm.as_ref().and_then(pixmap_to_render_image);
+
+            let mut thumbs = Vec::with_capacity(project.slides.len());
+            let mut storefront = Vec::with_capacity(project.slides.len());
+            for idx in 0..project.slides.len() {
+                let t = guard
+                    .render_slide(
+                        &project,
+                        idx,
+                        DeviceTarget::IosPhone63,
+                        &locale,
+                        project_dir.as_deref(),
+                        Some(180),
+                    )
+                    .ok()
+                    .and_then(|pm| pixmap_to_render_image(&pm));
+                thumbs.push(t.clone());
+                if render_storefront {
+                    let sf = guard
+                        .render_slide(
+                            &project,
+                            idx,
+                            storefront_target,
+                            &locale,
+                            project_dir.as_deref(),
+                            Some(300),
+                        )
+                        .ok()
+                        .and_then(|pm| pixmap_to_render_image(&pm));
+                    storefront.push(sf);
+                } else {
+                    storefront.push(t);
+                }
+            }
+
+            let fg_img = guard
+                .render_feature_graphic(&project, &locale, project_dir.as_deref(), show_guides, Some(820))
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+
+            let ios_sq = guard
+                .render_icon(&project, 180, project_dir.as_deref(), IconMask::IosSquircle, false)
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+            let raw_sq = guard
+                .render_icon(
+                    &project,
+                    180,
+                    project_dir.as_deref(),
+                    IconMask::RawSquare,
+                    project.icon.flatten_alpha_for_app_store,
+                )
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+            let play_rnd = guard
+                .render_icon(
+                    &project,
+                    180,
+                    project_dir.as_deref(),
+                    IconMask::AndroidRoundedSquare,
+                    false,
+                )
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+            let play_cir = guard
+                .render_icon(&project, 180, project_dir.as_deref(), IconMask::AndroidCircle, false)
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+            let adaptive_fg = guard
+                .render_icon(
+                    &project,
+                    180,
+                    project_dir.as_deref(),
+                    IconMask::AdaptiveForeground,
+                    false,
+                )
+                .ok()
+                .and_then(|pm| pixmap_to_render_image(&pm));
+
+            Some((
+                render_gen,
+                main_img,
+                thumbs,
+                storefront,
+                fg_img,
+                IconPreviews {
+                    ios_squircle: ios_sq,
+                    raw_square: raw_sq,
+                    play_rounded: play_rnd,
+                    play_circle: play_cir,
+                    adaptive_fg,
+                },
+            ))
+        });
+
+        cx.spawn(async move |this, cx| {
+            if let Some((res_gen, main_img, thumbs, storefront, fg_img, icons)) = task.await {
+                let _ = this.update(cx, |view, cx| {
+                    if res_gen == view.preview_gen {
+                        view.main_preview = main_img;
+                        view.slide_thumbs = thumbs;
+                        view.storefront_thumbs = storefront;
+                        view.feature_graphic_preview = fg_img;
+                        view.icon_previews = icons;
+                        view.is_rendering = false;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn action_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project = ShipProject::demo_project();
+        self.project_path = None;
+        self.selected_slide = 0;
+        self.history.clear();
+        self.dirty = false;
+        self.last_export_summary = None;
+        self.sync_controls_from_model(window, cx);
+        self.refresh_validation(cx);
+        self.schedule_render_all(cx);
+        let msg = self.ui_lang.pick("Đã tạo dự án mẫu mới", "Created new demo project");
+        window.push_notification(Notification::success(msg), cx);
+    }
+
+    pub fn action_open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self
+            .ui_lang
+            .pick("Chọn file dự án .shipapp.json", "Open .shipapp.json project");
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                match load_project(&path) {
+                    Ok(proj) => {
+                        let _ = this.update(cx, |view, cx| {
+                            view.project = proj;
+                            view.project_path = Some(path.clone());
+                            view.selected_slide = 0;
+                            view.history.clear();
+                            view.dirty = false;
+                            if let Ok(mut eng) = view.engine.lock() {
+                                eng.clear_image_cache();
+                            }
+                            let _ = win_handle.update(cx, |_, window, cx| {
+                                view.sync_controls_from_model(window, cx);
+                                let msg = format!(
+                                    "{}: {}",
+                                    view.ui_lang.pick("Đã mở", "Opened"),
+                                    path.file_name()
+                                        .and_then(|s| s.to_str())
+                                        .unwrap_or("project")
+                                );
+                                window.push_notification(Notification::success(msg), cx);
+                            });
+                            view.refresh_validation(cx);
+                            view.schedule_render_all(cx);
+                        });
+                    }
+                    Err(err) => {
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            window.push_notification(Notification::error(format!("{err}")), cx);
+                        });
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn action_save_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.project_path.clone() {
+            match save_project(&path, &self.project) {
+                Ok(()) => {
+                    self.dirty = false;
+                    let msg = self.ui_lang.pick("Đã lưu dự án", "Project saved");
+                    window.push_notification(Notification::success(msg), cx);
+                    cx.notify();
+                }
+                Err(err) => {
+                    window.push_notification(Notification::error(format!("{err}")), cx);
+                }
+            }
+        } else {
+            self.action_save_project_as(window, cx);
+        }
+    }
+
+    pub fn action_save_project_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.project_dir().unwrap_or_else(|| PathBuf::from("."));
+        let suggested = format!("{}.shipapp.json", self.project.app_slug());
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = rx.await {
+                let _ = this.update(cx, |view, cx| match save_project(&path, &view.project) {
+                    Ok(()) => {
+                        view.project_path = Some(path);
+                        view.dirty = false;
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            let msg = view
+                                .ui_lang
+                                .pick("Đã lưu dự án thành công", "Saved project");
+                            window.push_notification(Notification::success(msg), cx);
+                        });
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            window.push_notification(Notification::error(format!("{err}")), cx);
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn add_slide_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_undo();
+        let new_idx = self.project.add_slide();
+        self.selected_slide = new_idx;
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
+
+    pub fn duplicate_selected_slide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_undo();
+        if let Some(new_idx) = self.project.duplicate_slide(self.selected_slide) {
+            self.selected_slide = new_idx;
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn select_slide(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let clamped = idx.min(self.project.slides.len().saturating_sub(1));
+        self.selected_slide = clamped;
+        self.sync_controls_from_model(window, cx);
+        self.schedule_render_all(cx);
+        cx.notify();
+    }
+
+    fn is_supported_raster(path: &std::path::Path) -> bool {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp"
+                )
+            })
+    }
+
+    fn is_supported_icon(path: &std::path::Path) -> bool {
+        Self::is_supported_raster(path)
+            || path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    }
+
+    pub fn handle_drop_image_for_slide(
+        &mut self,
+        paths: &ExternalPaths,
+        localized: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = paths.paths().iter().find(|p| Self::is_supported_raster(p)) else {
+            let msg = self.ui_lang.pick(
+                "Vui lòng thả file PNG, JPG hoặc WebP",
+                "Please drop a PNG, JPG, or WebP image",
+            );
+            window.push_notification(Notification::warning(msg), cx);
+            return;
+        };
+        self.record_undo();
+        let stored = make_relative_if_possible(path, self.project_dir().as_deref());
+        let loc = self.project.active_locale.clone();
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide) {
+            if localized {
+                slide.localized_screenshots.insert(loc, stored);
+            } else {
+                slide.screenshot_path = Some(stored);
+            }
+            if let Ok(mut eng) = self.engine.lock() {
+                eng.clear_image_cache();
+            }
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+            let msg = self.ui_lang.pick("Đã gắn ảnh vào slide", "Screenshot applied");
+            window.push_notification(Notification::success(msg), cx);
+        }
+    }
+
+    pub fn handle_drop_image_for_fg(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = paths.paths().iter().find(|p| Self::is_supported_raster(p)) else {
+            let msg = self.ui_lang.pick(
+                "Vui lòng thả file PNG, JPG hoặc WebP",
+                "Please drop a PNG, JPG, or WebP image",
+            );
+            window.push_notification(Notification::warning(msg), cx);
+            return;
+        };
+        self.record_undo();
+        let stored = make_relative_if_possible(path, self.project_dir().as_deref());
+        self.project.feature_graphic.preview_screenshot_path = Some(stored);
+        if let Ok(mut eng) = self.engine.lock() {
+            eng.clear_image_cache();
+        }
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+        let msg = self.ui_lang.pick("Đã cập nhật ảnh Feature Graphic", "Banner screenshot updated");
+        window.push_notification(Notification::success(msg), cx);
+    }
+
+    pub fn handle_drop_image_for_icon(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = paths.paths().iter().find(|p| Self::is_supported_icon(p)) else {
+            let msg = self.ui_lang.pick(
+                "Vui lòng thả file PNG, JPG, WebP hoặc SVG",
+                "Please drop a PNG, JPG, WebP, or SVG icon",
+            );
+            window.push_notification(Notification::warning(msg), cx);
+            return;
+        };
+        self.record_undo();
+        let stored = make_relative_if_possible(path, self.project_dir().as_deref());
+        self.project.icon.source_path = Some(stored);
+        if let Ok(mut eng) = self.engine.lock() {
+            eng.clear_image_cache();
+        }
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+        let msg = self.ui_lang.pick("Đã cập nhật App Icon nguồn", "Source icon updated");
+        window.push_notification(Notification::success(msg), cx);
+    }
+
+    pub fn pick_slide_screenshot(
+        &mut self,
+        localized: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = self
+            .ui_lang
+            .pick("Chọn ảnh chụp màn hình (PNG/JPG/WebP)", "Pick screenshot image");
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let slide_idx = self.selected_slide;
+        let locale = self.project.active_locale.clone();
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    view.record_undo();
+                    let stored = make_relative_if_possible(&path, view.project_dir().as_deref());
+                    if let Some(slide) = view.project.slides.get_mut(slide_idx) {
+                        if localized {
+                            slide.localized_screenshots.insert(locale, stored);
+                        } else {
+                            slide.screenshot_path = Some(stored);
+                        }
+                        if let Ok(mut eng) = view.engine.lock() {
+                            eng.clear_image_cache();
+                        }
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            let msg = view
+                                .ui_lang
+                                .pick("Đã cập nhật ảnh nguồn", "Screenshot updated");
+                            window.push_notification(Notification::success(msg), cx);
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_feature_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.ui_lang.pick(
+            "Chọn ảnh xem trước cho Feature Graphic",
+            "Pick Feature Graphic screenshot",
+        );
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    view.record_undo();
+                    let stored = make_relative_if_possible(&path, view.project_dir().as_deref());
+                    view.project.feature_graphic.preview_screenshot_path = Some(stored);
+                    if let Ok(mut eng) = view.engine.lock() {
+                        eng.clear_image_cache();
+                    }
+                    view.mark_dirty(cx);
+                    view.schedule_render_all(cx);
+                });
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    pub fn pick_icon_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self
+            .ui_lang
+            .pick("Chọn App Icon nguồn (PNG/JPG/SVG)", "Pick source App Icon (PNG/JPG/SVG)");
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    view.record_undo();
+                    let stored = make_relative_if_possible(&path, view.project_dir().as_deref());
+                    view.project.icon.source_path = Some(stored);
+                    if let Ok(mut eng) = view.engine.lock() {
+                        eng.clear_image_cache();
+                    }
+                    view.mark_dirty(cx);
+                    view.schedule_render_all(cx);
+                });
+            }
+        })
+        .detach();
+        let _ = window;
+    }
+
+    pub fn pick_output_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.ui_lang.pick("Chọn thư mục xuất", "Pick export directory");
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(prompt.into()),
+        });
+        let win_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |view, cx| {
+                    view.record_undo();
+                    let s = path.to_string_lossy().to_string();
+                    view.project.export.output_dir = s.clone();
+                    view.syncing_inputs = true;
+                    let _ = win_handle.update(cx, |_, window, cx| {
+                        view.output_dir_input
+                            .update(cx, |st, cx| st.set_value(s, window, cx));
+                    });
+                    view.syncing_inputs = false;
+                    view.mark_dirty(cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn run_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_exporting {
+            return;
+        }
+        let init_prog = ExportProgress {
+            completed: 0,
+            total: shipapp_core::estimate_export_count(&self.project).max(1),
+            current_item: self.ui_lang.pick("Đang khởi tạo…", "Preparing…").to_string(),
+        };
+        self.is_exporting = true;
+        self.export_error = None;
+        self.export_progress = Some(init_prog.clone());
+        if let Ok(mut slot) = self.export_progress_shared.lock() {
+            *slot = Some(init_prog);
+        }
+        cx.notify();
+
+        let project = self.project.clone();
+        let project_dir = self.project_dir();
+        let engine = self.engine.clone();
+        let progress_shared = self.export_progress_shared.clone();
+        let progress_poll = self.export_progress_shared.clone();
+        let win_handle = window.window_handle();
+        let bg_exec = cx.background_executor().clone();
+
+        // Foreground progress polling loop synced with background export
+        cx.spawn(async move |this, cx| {
+            loop {
+                bg_exec.timer(Duration::from_millis(80)).await;
+                let snap = progress_poll.lock().ok().and_then(|g| g.clone());
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if !view.is_exporting {
+                            return false;
+                        }
+                        if let Some(p) = snap {
+                            view.export_progress = Some(p);
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let task = cx.background_executor().spawn(async move {
+            let mut guard = engine
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Render engine lock poisoned"))?;
+            export_project(&mut guard, &project, project_dir.as_deref(), |p| {
+                if let Ok(mut slot) = progress_shared.lock() {
+                    *slot = Some(p);
+                }
+            })
+        });
+
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.is_exporting = false;
+                view.export_progress = None;
+                if let Ok(mut slot) = view.export_progress_shared.lock() {
+                    *slot = None;
+                }
+                match res {
+                    Ok(summary) => {
+                        let count = summary.files_written.len();
+                        let ms = summary.elapsed_ms;
+                        view.validation = summary.validation.clone();
+                        view.last_export_summary = Some(summary);
+                        let msg = if view.ui_lang == UiLang::Vi {
+                            format!("Đã xuất xong {count} file trong {ms} ms!")
+                        } else {
+                            format!("Exported {count} files in {ms} ms!")
+                        };
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            window.push_notification(Notification::success(msg), cx);
+                        });
+                    }
+                    Err(err) => {
+                        view.export_error = Some(format!("{err}"));
+                        let _ = win_handle.update(cx, |_, window, cx| {
+                            window.push_notification(Notification::error(format!("{err}")), cx);
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn reveal_export_folder(&self, cx: &App) {
+        if let Some(summary) = &self.last_export_summary {
+            cx.reveal_path(&summary.output_dir);
+        } else {
+            let p = shipapp_core::resolve_asset_path(
+                &self.project.export.output_dir,
+                self.project_dir().as_deref(),
+            );
+            cx.reveal_path(&p);
+        }
+    }
+
+    pub fn switch_locale(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.active_locale == code {
+            return;
+        }
+        self.project.active_locale = code;
+        self.sync_controls_from_model(window, cx);
+        self.schedule_render_all(cx);
+        cx.notify();
+    }
+
+    pub fn select_recommended_targets(&mut self, cx: &mut Context<Self>) {
+        self.record_undo();
+        self.project.enabled_targets = vec![
+            DeviceTarget::IosPhone63,
+            DeviceTarget::IosPhone69,
+            DeviceTarget::PlayPhonePortrait,
+        ];
+        self.mark_dirty(cx);
+    }
+
+    pub fn render_canvas_image(
+        &self,
+        img_opt: Option<&Arc<RenderImage>>,
+        width_px: f32,
+        height_px: f32,
+    ) -> impl IntoElement {
+        if let Some(im) = img_opt {
+            div()
+                .w(px(width_px))
+                .h(px(height_px))
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .child(
+                    gpui_kit::img(im.clone())
+                        .w(px(width_px))
+                        .h(px(height_px))
+                        .object_fit(ObjectFit::Contain),
+                )
+        } else {
+            div()
+                .w(px(width_px))
+                .h(px(height_px))
+                .rounded_xl()
+                .bg(gpui_kit::rgba(0x1f293760))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .child(self.ui_lang.pick("Đang dựng xem trước…", "Rendering preview…"))
+        }
+    }
+}
+
+impl Render for ShipAppView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (bg, fg) = {
+            let t = cx.theme();
+            (t.background, t.foreground)
+        };
+        let body = match self.active_tab {
+            ActiveTab::Screenshots => {
+                screenshots_view::render_screenshots_view(self, cx).into_any_element()
+            }
+            ActiveTab::FeatureGraphic => {
+                feature_graphic_view::render_feature_graphic_view(self, cx).into_any_element()
+            }
+            ActiveTab::AppIcon => icon_view::render_icon_view(self, cx).into_any_element(),
+            ActiveTab::Export => export_view::render_export_view(self, cx).into_any_element(),
+        };
+
+        div()
+            .id("shipapp-root")
+            .key_context("ShipApp")
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(bg)
+            .text_color(fg)
+            .overflow_hidden()
+            .on_action(cx.listener(|this, _: &UndoAction, window, cx| {
+                this.perform_undo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RedoAction, window, cx| {
+                this.perform_redo(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveAction, window, cx| {
+                this.action_save_project(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveAsAction, window, cx| {
+                this.action_save_project_as(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenAction, window, cx| {
+                this.action_open_project(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewAction, window, cx| {
+                this.action_new_project(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ExportAction, _, cx| {
+                this.active_tab = ActiveTab::Export;
+                this.refresh_validation(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &AddSlideAction, window, cx| {
+                this.add_slide_action(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &DuplicateSlideAction, window, cx| {
+                this.duplicate_selected_slide(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevSlideAction, window, cx| {
+                if this.selected_slide > 0 {
+                    this.select_slide(this.selected_slide - 1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextSlideAction, window, cx| {
+                if this.selected_slide + 1 < this.project.slides.len() {
+                    this.select_slide(this.selected_slide + 1, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &TabScreenshotsAction, _, cx| {
+                this.active_tab = ActiveTab::Screenshots;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TabFeatureGraphicAction, _, cx| {
+                this.active_tab = ActiveTab::FeatureGraphic;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TabAppIconAction, _, cx| {
+                this.active_tab = ActiveTab::AppIcon;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TabExportAction, _, cx| {
+                this.active_tab = ActiveTab::Export;
+                this.refresh_validation(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomInAction, _, cx| {
+                this.zoom_in(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOutAction, _, cx| {
+                this.zoom_out(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ZoomResetAction, _, cx| {
+                this.zoom_reset(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleStorefrontAction, _, cx| {
+                this.stage_mode = match this.stage_mode {
+                    StageMode::Editor => StageMode::StorefrontAppStore,
+                    StageMode::StorefrontAppStore => StageMode::StorefrontGooglePlay,
+                    StageMode::StorefrontGooglePlay => StageMode::Editor,
+                };
+                this.schedule_render_all(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleThemeAction, window, cx| {
+                this.toggle_theme(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleLangAction, _, cx| {
+                this.ui_lang = this.ui_lang.toggle();
+                cx.notify();
+            }))
+            .child(header::render_header(self, cx))
+            .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body))
+            .child(status_bar::render_status_bar(self, cx))
+    }
+}

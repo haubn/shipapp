@@ -1,0 +1,220 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  lint-and-test:
+    name: Lint & Test (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev \
+            libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-render0-dev libxcb-randr0-dev libxcb-present-dev libxcb-shm0-dev \
+            libfontconfig1-dev libfreetype-dev libssl-dev fonts-dejavu-core
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-lint-test
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run core tests (release)
+        run: cargo test -p shipapp-core --release --locked
+
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS ARM64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            asset: shipapp-macos-arm64
+          - name: macOS Intel (x64)
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: shipapp-macos-x64
+          - name: Windows x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: shipapp-windows-x64
+          - name: Linux x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: shipapp-linux-x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev \
+            libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxcb-render0-dev libxcb-randr0-dev libxcb-present-dev libxcb-shm0-dev \
+            libfontconfig1-dev libfreetype-dev libssl-dev fonts-dejavu-core
+
+      - name: Ensure macOS Metal Toolchain
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx metal --version
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.asset }}
+
+      - name: Build release binary
+        run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app
+
+      - name: Smoke test CLI (macOS / Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          BIN="target/${{ matrix.target }}/release/shipapp"
+          TMPDIR_SMOKE="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR_SMOKE"' EXIT
+          "$BIN" init-demo "$TMPDIR_SMOKE/demo.shipapp.json"
+          "$BIN" validate "$TMPDIR_SMOKE/demo.shipapp.json" --lang vi
+
+      - name: Smoke test CLI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = "target/${{ matrix.target }}/release/shipapp.exe"
+          $smokeDir = Join-Path $env:RUNNER_TEMP "shipapp-smoke"
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          try {
+            $demoPath = Join-Path $smokeDir "demo.shipapp.json"
+            & $bin init-demo $demoPath
+            & $bin validate $demoPath --lang vi
+          } finally {
+            Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
+          }
+
+      - name: Package macOS app bundle
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="${{ matrix.asset }}"
+          APP_DIR="dist/ShipApp.app"
+          rm -rf dist
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/shipapp" "$APP_DIR/Contents/MacOS/shipapp"
+          chmod +x "$APP_DIR/Contents/MacOS/shipapp"
+          cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>ShipApp</string>
+            <key>CFBundleDisplayName</key>
+            <string>ShipApp</string>
+            <key>CFBundleIdentifier</key>
+            <string>vn.haubn.shipapp</string>
+            <key>CFBundleVersion</key>
+            <string>0.1.0</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.1.0</string>
+            <key>CFBundleExecutable</key>
+            <string>shipapp</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+          </dict>
+          </plist>
+          EOF
+          cp README.md dist/README.md
+          tar -czf "dist/${ASSET}.tar.gz" -C dist ShipApp.app README.md
+          (cd dist && shasum -a 256 "${ASSET}.tar.gz" > "${ASSET}.tar.gz.sha256")
+
+      - name: Package Linux archive
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ASSET="${{ matrix.asset }}"
+          STAGE="dist/${ASSET}"
+          rm -rf dist
+          mkdir -p "$STAGE"
+          cp "target/${{ matrix.target }}/release/shipapp" "$STAGE/shipapp"
+          chmod +x "$STAGE/shipapp"
+          cp README.md "$STAGE/README.md"
+          tar -czf "dist/${ASSET}.tar.gz" -C dist "$ASSET"
+          (cd dist && sha256sum "${ASSET}.tar.gz" > "${ASSET}.tar.gz.sha256")
+
+      - name: Package Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $asset = "${{ matrix.asset }}"
+          $stage = "dist/$asset"
+          if (Test-Path dist) { Remove-Item -Recurse -Force dist }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/shipapp.exe" "$stage/shipapp.exe"
+          Copy-Item "README.md" "$stage/README.md"
+          $zipPath = "dist/$asset.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+          "$hash  $asset.zip" | Out-File -Encoding ascii "$zipPath.sha256"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}.*
+          if-no-files-found: error
+          retention-days: 14

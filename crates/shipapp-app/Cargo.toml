@@ -1,0 +1,18 @@
+[package]
+name = "shipapp-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "shipapp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+gpui-kit.workspace = true
+image.workspace = true
+serde_json.workspace = true
+shipapp-core = { path = "../shipapp-core" }
+smallvec.workspace = true
