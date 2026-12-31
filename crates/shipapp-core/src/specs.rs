@@ -261,39 +261,128 @@ pub const ANDROID_MIPMAP_DENSITIES: &[AndroidMipmapDensity] = &[
     AndroidMipmapDensity { folder: "mipmap-xxxhdpi", launcher_px: 192, foreground_px: 432 },
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreLocaleSpec {
+    pub code: &'static str,
+    pub native_name: &'static str,
+    pub english_name: &'static str,
+    pub apple_fastlane: &'static str,
+    pub play_fastlane: &'static str,
+    pub rtl: bool,
+}
+
+pub const POPULAR_STORE_LOCALES: &[StoreLocaleSpec] = &[
+    StoreLocaleSpec { code: "vi", native_name: "Tiếng Việt", english_name: "Vietnamese", apple_fastlane: "vi", play_fastlane: "vi", rtl: false },
+    StoreLocaleSpec { code: "en-US", native_name: "English (US)", english_name: "English (US)", apple_fastlane: "en-US", play_fastlane: "en-US", rtl: false },
+    StoreLocaleSpec { code: "en-GB", native_name: "English (UK)", english_name: "English (UK)", apple_fastlane: "en-GB", play_fastlane: "en-GB", rtl: false },
+    StoreLocaleSpec { code: "zh-Hans", native_name: "简体中文", english_name: "Chinese (Simplified)", apple_fastlane: "zh-Hans", play_fastlane: "zh-CN", rtl: false },
+    StoreLocaleSpec { code: "zh-Hant", native_name: "繁體中文", english_name: "Chinese (Traditional)", apple_fastlane: "zh-Hant", play_fastlane: "zh-TW", rtl: false },
+    StoreLocaleSpec { code: "ja", native_name: "日本語", english_name: "Japanese", apple_fastlane: "ja", play_fastlane: "ja-JP", rtl: false },
+    StoreLocaleSpec { code: "ko", native_name: "한국어", english_name: "Korean", apple_fastlane: "ko", play_fastlane: "ko-KR", rtl: false },
+    StoreLocaleSpec { code: "es-ES", native_name: "Español (ES)", english_name: "Spanish (Spain)", apple_fastlane: "es-ES", play_fastlane: "es-ES", rtl: false },
+    StoreLocaleSpec { code: "es-MX", native_name: "Español (MX)", english_name: "Spanish (Mexico)", apple_fastlane: "es-MX", play_fastlane: "es-419", rtl: false },
+    StoreLocaleSpec { code: "fr-FR", native_name: "Français", english_name: "French", apple_fastlane: "fr-FR", play_fastlane: "fr-FR", rtl: false },
+    StoreLocaleSpec { code: "de-DE", native_name: "Deutsch", english_name: "German", apple_fastlane: "de-DE", play_fastlane: "de-DE", rtl: false },
+    StoreLocaleSpec { code: "pt-BR", native_name: "Português (BR)", english_name: "Portuguese (Brazil)", apple_fastlane: "pt-BR", play_fastlane: "pt-BR", rtl: false },
+    StoreLocaleSpec { code: "pt-PT", native_name: "Português (PT)", english_name: "Portuguese (Portugal)", apple_fastlane: "pt-PT", play_fastlane: "pt-PT", rtl: false },
+    StoreLocaleSpec { code: "it", native_name: "Italiano", english_name: "Italian", apple_fastlane: "it", play_fastlane: "it-IT", rtl: false },
+    StoreLocaleSpec { code: "ru", native_name: "Русский", english_name: "Russian", apple_fastlane: "ru", play_fastlane: "ru-RU", rtl: false },
+    StoreLocaleSpec { code: "id", native_name: "Bahasa Indonesia", english_name: "Indonesian", apple_fastlane: "id", play_fastlane: "id", rtl: false },
+    StoreLocaleSpec { code: "th", native_name: "ภาษาไทย", english_name: "Thai", apple_fastlane: "th", play_fastlane: "th", rtl: false },
+    StoreLocaleSpec { code: "ms", native_name: "Bahasa Melayu", english_name: "Malay", apple_fastlane: "ms", play_fastlane: "ms", rtl: false },
+    StoreLocaleSpec { code: "ar", native_name: "العربية", english_name: "Arabic", apple_fastlane: "ar-SA", play_fastlane: "ar", rtl: true },
+    StoreLocaleSpec { code: "hi", native_name: "हिन्दी", english_name: "Hindi", apple_fastlane: "hi", play_fastlane: "hi-IN", rtl: false },
+    StoreLocaleSpec { code: "tr", native_name: "Türkçe", english_name: "Turkish", apple_fastlane: "tr", play_fastlane: "tr-TR", rtl: false },
+    StoreLocaleSpec { code: "nl-NL", native_name: "Nederlands", english_name: "Dutch", apple_fastlane: "nl-NL", play_fastlane: "nl-NL", rtl: false },
+    StoreLocaleSpec { code: "pl", native_name: "Polski", english_name: "Polish", apple_fastlane: "pl", play_fastlane: "pl-PL", rtl: false },
+    StoreLocaleSpec { code: "uk", native_name: "Українська", english_name: "Ukrainian", apple_fastlane: "uk", play_fastlane: "uk", rtl: false },
+    StoreLocaleSpec { code: "sv", native_name: "Svenska", english_name: "Swedish", apple_fastlane: "sv", play_fastlane: "sv-SE", rtl: false },
+];
+
 pub const PRESET_LOCALES: &[(&str, &str)] = &[
     ("vi", "Tiếng Việt"),
     ("en-US", "English (US)"),
+    ("en-GB", "English (UK)"),
+    ("zh-Hans", "简体中文"),
+    ("zh-Hant", "繁體中文"),
     ("ja", "日本語"),
     ("ko", "한국어"),
-    ("zh-Hans", "简体中文"),
+    ("es-ES", "Español (ES)"),
+    ("es-MX", "Español (MX)"),
     ("fr-FR", "Français"),
     ("de-DE", "Deutsch"),
-    ("es-ES", "Español"),
+    ("pt-BR", "Português (BR)"),
+    ("pt-PT", "Português (PT)"),
+    ("it", "Italiano"),
+    ("ru", "Русский"),
+    ("id", "Bahasa Indonesia"),
+    ("th", "ภาษาไทย"),
+    ("ms", "Bahasa Melayu"),
+    ("ar", "العربية"),
+    ("hi", "हिन्दी"),
+    ("tr", "Türkçe"),
+    ("nl-NL", "Nederlands"),
+    ("pl", "Polski"),
+    ("uk", "Українська"),
+    ("sv", "Svenska"),
 ];
 
-pub fn apple_fastlane_locale(code: &str) -> &str {
-    match code {
+pub const LOCALE_PACK_GLOBAL_TOP5: &[&str] = &["en-US", "zh-Hans", "ja", "ko", "es-ES"];
+pub const LOCALE_PACK_SEA: &[&str] = &["vi", "en-US", "id", "th", "ms"];
+pub const LOCALE_PACK_EUROPE: &[&str] = &["en-GB", "fr-FR", "de-DE", "es-ES", "it", "pt-BR", "nl-NL"];
+pub const LOCALE_PACK_EAST_ASIA: &[&str] = &["zh-Hans", "zh-Hant", "ja", "ko"];
+
+pub fn find_store_locale(code: &str) -> Option<&'static StoreLocaleSpec> {
+    let trimmed = code.trim();
+    if let Some(spec) = POPULAR_STORE_LOCALES
+        .iter()
+        .find(|s| s.code.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(spec);
+    }
+    let lower = trimmed.to_ascii_lowercase().replace('_', "-");
+    let alias = match lower.as_str() {
         "en" => "en-US",
-        "zh-CN" => "zh-Hans",
-        "zh-TW" => "zh-Hant",
+        "zh-cn" | "zh" => "zh-Hans",
+        "zh-tw" | "zh-hk" => "zh-Hant",
+        "ja-jp" => "ja",
+        "ko-kr" => "ko",
+        "es" => "es-ES",
+        "es-419" => "es-MX",
         "fr" => "fr-FR",
         "de" => "de-DE",
-        "es" => "es-ES",
-        other => other,
+        "pt" => "pt-BR",
+        "it-it" => "it",
+        "ru-ru" => "ru",
+        "ar-sa" => "ar",
+        "hi-in" => "hi",
+        "tr-tr" => "tr",
+        "nl" => "nl-NL",
+        "pl-pl" => "pl",
+        "uk-ua" => "uk",
+        "sv-se" => "sv",
+        _ => return None,
+    };
+    POPULAR_STORE_LOCALES.iter().find(|s| s.code == alias)
+}
+
+pub fn is_rtl_locale(code: &str) -> bool {
+    let lower = code.trim().to_ascii_lowercase();
+    ["ar", "he", "fa", "ur"].iter().any(|p| {
+        lower == *p || lower.starts_with(&format!("{p}-")) || lower.starts_with(&format!("{p}_"))
+    })
+}
+
+pub fn apple_fastlane_locale(code: &str) -> &str {
+    if let Some(spec) = find_store_locale(code) {
+        return spec.apple_fastlane;
     }
+    code
 }
 
 pub fn play_fastlane_locale(code: &str) -> &str {
-    match code {
-        "ja" => "ja-JP",
-        "ko" => "ko-KR",
-        "zh-Hans" => "zh-CN",
-        "zh-Hant" => "zh-TW",
-        "en" => "en-US",
-        "fr" => "fr-FR",
-        "de" => "de-DE",
-        "es" => "es-ES",
-        other => other,
+    if let Some(spec) = find_store_locale(code) {
+        return spec.play_fastlane;
     }
+    code
 }

@@ -1,33 +1,260 @@
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum UiLang {
     #[default]
+    #[serde(rename = "vi")]
     Vi,
+    #[serde(rename = "en")]
     En,
+    #[serde(rename = "zh-Hans", alias = "zh-CN", alias = "zh_cn")]
+    ZhHans,
+    #[serde(rename = "zh-Hant", alias = "zh-TW", alias = "zh_tw")]
+    ZhHant,
+    #[serde(rename = "ja", alias = "ja-JP")]
+    Ja,
+    #[serde(rename = "ko", alias = "ko-KR")]
+    Ko,
+    #[serde(rename = "es", alias = "es-ES", alias = "es-MX")]
+    Es,
+    #[serde(rename = "fr", alias = "fr-FR")]
+    Fr,
+    #[serde(rename = "de", alias = "de-DE")]
+    De,
+    #[serde(rename = "pt", alias = "pt-BR", alias = "pt-PT")]
+    Pt,
+    #[serde(rename = "id")]
+    Id,
+    #[serde(rename = "th")]
+    Th,
 }
 
 impl UiLang {
+    pub const ALL: &'static [UiLang] = &[
+        Self::Vi,
+        Self::En,
+        Self::ZhHans,
+        Self::ZhHant,
+        Self::Ja,
+        Self::Ko,
+        Self::Es,
+        Self::Fr,
+        Self::De,
+        Self::Pt,
+        Self::Id,
+        Self::Th,
+    ];
+
+    pub fn next(self) -> Self {
+        let pos = Self::ALL
+            .iter()
+            .position(|&l| l == self)
+            .unwrap_or(0);
+        Self::ALL[(pos + 1) % Self::ALL.len()]
+    }
+
     pub fn toggle(self) -> Self {
-        match self {
-            Self::Vi => Self::En,
-            Self::En => Self::Vi,
-        }
+        self.next()
     }
 
     pub fn code(self) -> &'static str {
         match self {
             Self::Vi => "vi",
             Self::En => "en",
+            Self::ZhHans => "zh-Hans",
+            Self::ZhHant => "zh-Hant",
+            Self::Ja => "ja",
+            Self::Ko => "ko",
+            Self::Es => "es",
+            Self::Fr => "fr",
+            Self::De => "de",
+            Self::Pt => "pt",
+            Self::Id => "id",
+            Self::Th => "th",
         }
+    }
+
+    pub fn short_badge(self) -> &'static str {
+        match self {
+            Self::Vi => "VI",
+            Self::En => "EN",
+            Self::ZhHans => "简中",
+            Self::ZhHant => "繁中",
+            Self::Ja => "JA",
+            Self::Ko => "KO",
+            Self::Es => "ES",
+            Self::Fr => "FR",
+            Self::De => "DE",
+            Self::Pt => "PT",
+            Self::Id => "ID",
+            Self::Th => "TH",
+        }
+    }
+
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::Vi => "Tiếng Việt",
+            Self::En => "English",
+            Self::ZhHans => "简体中文",
+            Self::ZhHant => "繁體中文",
+            Self::Ja => "日本語",
+            Self::Ko => "한국어",
+            Self::Es => "Español",
+            Self::Fr => "Français",
+            Self::De => "Deutsch",
+            Self::Pt => "Português",
+            Self::Id => "Bahasa Indonesia",
+            Self::Th => "ภาษาไทย",
+        }
+    }
+
+    pub fn english_name(self) -> &'static str {
+        match self {
+            Self::Vi => "Vietnamese",
+            Self::En => "English",
+            Self::ZhHans => "Chinese (Simplified)",
+            Self::ZhHant => "Chinese (Traditional)",
+            Self::Ja => "Japanese",
+            Self::Ko => "Korean",
+            Self::Es => "Spanish",
+            Self::Fr => "French",
+            Self::De => "German",
+            Self::Pt => "Portuguese",
+            Self::Id => "Indonesian",
+            Self::Th => "Thai",
+        }
+    }
+
+    pub fn from_code(raw: &str) -> Option<Self> {
+        let lower = raw.trim().to_ascii_lowercase().replace('_', "-");
+        if lower.is_empty() {
+            return None;
+        }
+        if lower.starts_with("vi") {
+            Some(Self::Vi)
+        } else if lower.starts_with("en") {
+            Some(Self::En)
+        } else if lower.starts_with("zh-hant")
+            || lower.starts_with("zh-tw")
+            || lower.starts_with("zh-hk")
+            || lower.starts_with("zh-mo")
+        {
+            Some(Self::ZhHant)
+        } else if lower.starts_with("zh") {
+            Some(Self::ZhHans)
+        } else if lower.starts_with("ja") {
+            Some(Self::Ja)
+        } else if lower.starts_with("ko") {
+            Some(Self::Ko)
+        } else if lower.starts_with("es") {
+            Some(Self::Es)
+        } else if lower.starts_with("fr") {
+            Some(Self::Fr)
+        } else if lower.starts_with("de") {
+            Some(Self::De)
+        } else if lower.starts_with("pt") {
+            Some(Self::Pt)
+        } else if lower.starts_with("id") {
+            Some(Self::Id)
+        } else if lower.starts_with("th") {
+            Some(Self::Th)
+        } else {
+            None
+        }
+    }
+
+    pub fn detect_system_lang() -> Self {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(var) {
+                let tag = val.split('.').next().unwrap_or(&val);
+                if let Some(lang) = Self::from_code(tag) {
+                    return lang;
+                }
+            }
+        }
+        Self::Vi
     }
 
     pub fn pick<'a>(self, vi: &'a str, en: &'a str) -> &'a str {
         match self {
             Self::Vi => vi,
             Self::En => en,
+            other => crate::i18n_catalog::translate_phrase(other, en).unwrap_or(en),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UiPrefs {
+    ui_lang: UiLang,
+}
+
+pub fn ui_prefs_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("ShipApp").join("ui_prefs.json"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME")
+            && !xdg.is_empty()
+        {
+            return Some(PathBuf::from(xdg).join("shipapp").join("ui_prefs.json"));
+        }
+        std::env::var_os("HOME").map(|h| {
+            PathBuf::from(h)
+                .join(".config")
+                .join("shipapp")
+                .join("ui_prefs.json")
+        })
+    }
+}
+
+pub fn load_ui_lang() -> UiLang {
+    let Some(path) = ui_prefs_path() else {
+        return UiLang::Vi;
+    };
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return UiLang::Vi;
+    };
+    serde_json::from_str::<UiPrefs>(&raw)
+        .map(|p| p.ui_lang)
+        .unwrap_or(UiLang::Vi)
+}
+
+pub fn save_ui_lang(lang: UiLang) -> Result<()> {
+    let Some(path) = ui_prefs_path() else {
+        return Ok(());
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).with_context(|| {
+            format!("Failed to create config directory {}", parent.display())
+        })?;
+    }
+    let json = serde_json::to_string_pretty(&UiPrefs { ui_lang: lang })
+        .context("Failed to serialize UI preferences")?;
+    fs::write(&path, json)
+        .with_context(|| format!("Failed to write UI preferences to {}", path.display()))?;
+    Ok(())
+}
+
+pub fn format_export_complete(lang: UiLang, count: usize, elapsed_ms: u128) -> String {
+    match lang {
+        UiLang::Vi => format!("Đã xuất xong {count} file trong {elapsed_ms} ms!"),
+        UiLang::En => format!("Exported {count} files in {elapsed_ms} ms!"),
+        UiLang::ZhHans => format!("已在 {elapsed_ms} 毫秒内导出 {count} 个文件！"),
+        UiLang::ZhHant => format!("已在 {elapsed_ms} 毫秒內匯出 {count} 個檔案！"),
+        UiLang::Ja => format!("{count} 件のファイルを {elapsed_ms} ms で書き出しました！"),
+        UiLang::Ko => format!("{elapsed_ms}ms 만에 파일 {count}개를 내보냈습니다!"),
+        UiLang::Es => format!("¡{count} archivos exportados en {elapsed_ms} ms!"),
+        UiLang::Fr => format!("{count} fichiers exportés en {elapsed_ms} ms !"),
+        UiLang::De => format!("{count} Dateien in {elapsed_ms} ms exportiert!"),
+        UiLang::Pt => format!("{count} arquivos exportados em {elapsed_ms} ms!"),
+        UiLang::Id => format!("Berhasil mengekspor {count} file dalam {elapsed_ms} md!"),
+        UiLang::Th => format!("ส่งออก {count} ไฟล์เสร็จสิ้นใน {elapsed_ms} มิลลิวินาที!"),
     }
 }
 
@@ -98,6 +325,76 @@ pub enum TextKey {
     StatusExporting,
     StatusDirty,
     StatusSaved,
+}
+
+impl TextKey {
+    pub const ALL: &'static [TextKey] = &[
+        Self::TabScreenshots,
+        Self::TabFeatureGraphic,
+        Self::TabAppIcon,
+        Self::TabExport,
+        Self::ActionOpen,
+        Self::ActionSave,
+        Self::ActionSaveAs,
+        Self::ActionNew,
+        Self::ActionExport,
+        Self::ActionAddSlide,
+        Self::ActionDuplicate,
+        Self::ActionDelete,
+        Self::ActionPickImage,
+        Self::ActionClear,
+        Self::ActionSyncColors,
+        Self::ActionApplySlide,
+        Self::ActionApplyAll,
+        Self::ActionRevealFolder,
+        Self::ActionAddLocale,
+        Self::SectionSlides,
+        Self::SectionTemplates,
+        Self::SectionScreenshotImage,
+        Self::SectionLocalizedCopy,
+        Self::SectionLayoutFrame,
+        Self::SectionBackgroundColors,
+        Self::SectionDeviceTargets,
+        Self::SectionLocalizations,
+        Self::SectionExportSettings,
+        Self::SectionValidation,
+        Self::LabelAppName,
+        Self::LabelBundleId,
+        Self::LabelBadge,
+        Self::LabelHeadline,
+        Self::LabelSubtitle,
+        Self::LabelTagline,
+        Self::LabelLayout,
+        Self::LabelDeviceFrame,
+        Self::LabelDeviceScale,
+        Self::LabelDeviceOffsetY,
+        Self::LabelHeadlineScale,
+        Self::LabelShadow,
+        Self::LabelBgMode,
+        Self::LabelBgSolid,
+        Self::LabelBgGradient,
+        Self::LabelBgMesh,
+        Self::LabelGradientAngle,
+        Self::LabelShowGrid,
+        Self::LabelShowIcon,
+        Self::LabelShowPhonePreview,
+        Self::LabelSafeZoneGuide,
+        Self::LabelIconPadding,
+        Self::LabelFlattenAlpha,
+        Self::LabelIosIconset,
+        Self::LabelAndroidMipmap,
+        Self::LabelOutputDir,
+        Self::LabelExportLayout,
+        Self::LabelImageFormat,
+        Self::LabelCreateZip,
+        Self::LabelPlayFrameless,
+        Self::LabelRequired,
+        Self::LabelPlaceholderNote,
+        Self::StatusReady,
+        Self::StatusExporting,
+        Self::StatusDirty,
+        Self::StatusSaved,
+    ];
 }
 
 pub fn tr(lang: UiLang, key: TextKey) -> &'static str {

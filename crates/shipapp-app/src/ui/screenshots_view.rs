@@ -4,19 +4,26 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::slider::Slider;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::{
-    Context, ExternalPaths, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    StatefulInteractiveElement, Styled, StyledImage, div, prelude::FluentBuilder, px, rgb, rgba,
+    Context, DragMoveEvent, ExternalPaths, FontWeight, InteractiveElement, IntoElement, ObjectFit,
+    ParentElement, StatefulInteractiveElement, Styled, StyledImage, div, prelude::FluentBuilder,
+    px, rgb, rgba,
 };
 use shipapp_core::{
-    BackgroundStyle, DeviceFrameStyle, DeviceTarget, HexColor, SlideLayout, TextKey,
-    built_in_templates, tr,
+    BackgroundStyle, DecorationStyle, DeviceFrameStyle, DeviceTarget, HexColor, SlideLayout,
+    TextKey, tr,
 };
 
+use crate::ui::drag::{
+    CanvasDragTarget, DraggedCanvasTarget, DraggedPaletteItem, DraggedSlide, DraggedTemplate,
+    spawn_drag_ghost,
+};
 use crate::ui::helpers::{
     accent_violet, accent_violet_soft, accent_violet_text, action_chip, badge_tag, canvas_well_bg,
     color_picker_row, drop_zone_card, field_label, hud_bg, icon_btn, pill_chip, section_card,
     section_header, seg_item, toolbar_icon_btn, ui_icon, visual_slide_layout_card,
 };
+use crate::ui::layers_inspector::render_layers_inspector;
+use crate::ui::templates_gallery::{render_full_template_gallery, render_left_rail_templates};
 use crate::ui::{LeftRailTab, ScreenshotInspectorTab, ShipAppView, StageMode};
 
 pub fn render_screenshots_view(
@@ -37,7 +44,10 @@ pub fn render_screenshots_view(
 // ---------------------------------------------------------------------------
 
 fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl IntoElement {
-    let t = cx.theme();
+    let (border_col, bg_col, sec_col, fg_col, muted_fg) = {
+        let t = cx.theme();
+        (t.border, t.background, t.secondary, t.foreground, t.muted_foreground)
+    };
     let lang = view.ui_lang;
     let dark = view.dark_mode;
     let loc = view.project.active_locale.clone();
@@ -49,8 +59,8 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
         .p(px(3.0))
         .rounded_lg()
         .border_1()
-        .border_color(t.border)
-        .bg(t.secondary.opacity(0.4))
+        .border_color(border_col)
+        .bg(sec_col.opacity(0.4))
         .child(
             div().flex_1().child(
                 seg_item(
@@ -73,7 +83,11 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                 seg_item(
                     "rail-tpls",
                     Some("icons/palette.svg"),
-                    lang.pick("Mẫu (6)", "Presets (6)"),
+                    format!(
+                        "{} ({}+)",
+                        lang.pick("Mẫu", "Presets"),
+                        view.built_in_templates.len()
+                    ),
                     view.left_rail_tab == LeftRailTab::Templates,
                     dark,
                     cx,
@@ -93,6 +107,7 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                 let thumb = view.slide_thumbs.get(idx).and_then(|o| o.clone());
                 let txt = view.project.resolve_slide_text(idx, &loc);
                 let headline_one = txt.headline.lines().next().unwrap_or("—").to_string();
+                let slide_drag_lbl = format!("Slide {:02}", idx + 1);
                 let has_real = view.project.slides[idx]
                     .screenshot_path
                     .as_ref()
@@ -110,19 +125,36 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                     .p_2()
                     .rounded_xl()
                     .border_1()
-                    .border_color(if selected { accent_violet() } else { t.border })
+                    .border_color(if selected { accent_violet() } else { border_col })
                     .bg(if selected {
                         accent_violet_soft(dark)
                     } else {
-                        t.secondary.opacity(0.24)
+                        sec_col.opacity(0.24)
                     })
                     .hover(|s| {
                         s.bg(if selected {
                             accent_violet_soft(dark)
                         } else {
-                            t.secondary.opacity(0.55)
+                            sec_col.opacity(0.55)
                         })
                     })
+                    .on_drag(DraggedSlide { index: idx }, move |_, _, _, cx| {
+                        spawn_drag_ghost(slide_drag_lbl.clone(), "icons/grip-vertical.svg", cx)
+                    })
+                    .drag_over::<DraggedSlide>(|s, _, _, _| {
+                        s.border_2().border_color(rgb(0x8b5cf6))
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedSlide, window, cx| {
+                        this.reorder_slide(dragged.index, idx, window, cx);
+                    }))
+                    .drag_over::<DraggedTemplate>(|s, _, _, _| {
+                        s.border_2()
+                            .border_color(rgb(0x10b981))
+                            .bg(rgba(0x10b98120))
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedTemplate, window, cx| {
+                        this.apply_template_to_slide(&dragged.template, idx, window, cx);
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_slide(idx, window, cx);
                     }))
@@ -137,7 +169,7 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                             .border_color(if selected {
                                 accent_violet()
                             } else {
-                                t.border
+                                border_col
                             })
                             .bg(rgb(0x0f172a))
                             .shadow_sm()
@@ -174,14 +206,14 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                                                     .bg(if selected {
                                                         accent_violet()
                                                     } else {
-                                                        t.secondary
+                                                        sec_col
                                                     })
                                                     .text_size(px(10.0))
                                                     .font_weight(FontWeight::BOLD)
                                                     .text_color(if selected {
                                                         rgb(0xffffff).into()
                                                     } else {
-                                                        t.foreground
+                                                        fg_col
                                                     })
                                                     .child(format!("{:02}", idx + 1)),
                                             )
@@ -194,8 +226,8 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                                             } else {
                                                 badge_tag(
                                                     lang.pick("MẪU", "DEMO"),
-                                                    t.secondary,
-                                                    t.muted_foreground,
+                                                    sec_col,
+                                                    muted_fg,
                                                 )
                                             }),
                                     ),
@@ -210,7 +242,7 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                             .child(
                                 div()
                                     .text_size(px(10.0))
-                                    .text_color(t.muted_foreground)
+                                    .text_color(muted_fg)
                                     .child(view.project.slides[idx].layout.label(lang)),
                             )
                             .child(
@@ -308,96 +340,7 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
                 )
                 .into_any_element()
         }
-        LeftRailTab::Templates => {
-            let cards = built_in_templates().into_iter().enumerate().map(|(ti, tpl)| {
-                let tpl_one = tpl.clone();
-                let tpl_all = tpl.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_2()
-                    .rounded_xl()
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.secondary.opacity(0.28))
-                    .child(
-                        div()
-                            .w_full()
-                            .h(px(46.0))
-                            .rounded_lg()
-                            .overflow_hidden()
-                            .border_1()
-                            .border_color(t.border)
-                            .flex()
-                            .child(div().flex_1().h_full().bg(rgb(tpl.swatch_start.to_u32())))
-                            .child(div().flex_1().h_full().bg(rgb(tpl.swatch_end.to_u32())))
-                            .child(div().w(px(10.0)).h_full().bg(rgb(tpl.accent.to_u32()))),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tpl.name(lang)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1p5()
-                            .child(
-                                div().flex_1().child(
-                                    pill_chip(
-                                        format!("tpl-one-{ti}"),
-                                        tr(lang, TextKey::ActionApplySlide),
-                                        false,
-                                        dark,
-                                        cx,
-                                    )
-                                    .flex()
-                                    .justify_center()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.record_undo();
-                                        if let Some(slide) =
-                                            this.project.slides.get_mut(this.selected_slide)
-                                        {
-                                            tpl_one.apply_to_slide(slide);
-                                            this.sync_controls_from_model(window, cx);
-                                            this.mark_dirty(cx);
-                                            this.schedule_render_all(cx);
-                                        }
-                                    })),
-                                ),
-                            )
-                            .child(
-                                div().flex_1().child(
-                                    pill_chip(
-                                        format!("tpl-all-{ti}"),
-                                        tr(lang, TextKey::ActionApplyAll),
-                                        true,
-                                        dark,
-                                        cx,
-                                    )
-                                    .flex()
-                                    .justify_center()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.record_undo();
-                                        tpl_all.apply_to_all(&mut this.project);
-                                        this.sync_controls_from_model(window, cx);
-                                        this.mark_dirty(cx);
-                                        this.schedule_render_all(cx);
-                                    })),
-                                ),
-                            ),
-                    )
-            });
-
-            div()
-                .flex()
-                .flex_col()
-                .gap_2p5()
-                .children(cards)
-                .into_any_element()
-        }
+        LeftRailTab::Templates => render_left_rail_templates(view, cx).into_any_element(),
     };
 
     div()
@@ -407,9 +350,9 @@ fn render_left_rail(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl I
         .flex()
         .flex_col()
         .border_r_1()
-        .border_color(t.border)
-        .bg(t.background)
-        .child(div().p_2p5().border_b_1().border_color(t.border).child(rail_tabs))
+        .border_color(border_col)
+        .bg(bg_col)
+        .child(div().p_2p5().border_b_1().border_color(border_col).child(rail_tabs))
         .child(
             div()
                 .id("left-rail-scroll")
@@ -452,6 +395,7 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                 dark,
                 cx,
             )
+            .px_2()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.stage_mode = StageMode::Editor;
                 cx.notify();
@@ -466,6 +410,7 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                 dark,
                 cx,
             )
+            .px_2()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.stage_mode = StageMode::StorefrontAppStore;
                 this.schedule_render_all(cx);
@@ -476,44 +421,53 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
             seg_item(
                 "st-play",
                 Some("icons/store.svg"),
-                "Google Play",
+                "Play",
                 view.stage_mode == StageMode::StorefrontGooglePlay,
                 dark,
                 cx,
             )
+            .px_2()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.stage_mode = StageMode::StorefrontGooglePlay;
                 this.schedule_render_all(cx);
                 cx.notify();
             })),
-        );
-
-    let preview_targets = [
-        DeviceTarget::IosPhone63,
-        DeviceTarget::IosPhone69,
-        DeviceTarget::IosIpad13,
-        DeviceTarget::PlayPhonePortrait,
-        DeviceTarget::PlayTablet10,
-    ];
-
-    let target_chips: Vec<_> = preview_targets
-        .iter()
-        .map(|&tgt| {
-            let active = tgt == target;
+        )
+        .child(
             seg_item(
-                format!("pt-{tgt:?}"),
-                None,
-                tgt.short_label(),
-                active,
+                "st-gallery",
+                Some("icons/layout-grid.svg"),
+                lang.pick("100+ Mẫu", "100+ Presets"),
+                view.stage_mode == StageMode::TemplateGallery,
                 dark,
                 cx,
             )
             .px_2()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.preview_target = tgt;
-                this.schedule_render_all(cx);
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.stage_mode = StageMode::TemplateGallery;
                 cx.notify();
-            }))
+            })),
+        );
+
+    let preview_targets = [
+        (DeviceTarget::IosPhone63, "6.3\""),
+        (DeviceTarget::IosPhone69, "6.9\""),
+        (DeviceTarget::IosIpad13, "iPad"),
+        (DeviceTarget::PlayPhonePortrait, "Play"),
+        (DeviceTarget::PlayTablet10, "Tab"),
+    ];
+
+    let target_chips: Vec<_> = preview_targets
+        .iter()
+        .map(|&(tgt, short)| {
+            let active = tgt == target;
+            seg_item(format!("pt-{tgt:?}"), None, short, active, dark, cx)
+                .px_2()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.preview_target = tgt;
+                    this.schedule_render_all(cx);
+                    cx.notify();
+                }))
         })
         .collect();
 
@@ -525,6 +479,12 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         StageMode::StorefrontGooglePlay => {
             render_storefront_preview(view, true, cx).into_any_element()
         }
+        StageMode::TemplateGallery => div()
+            .id("gallery-stage-scroll")
+            .size_full()
+            .overflow_y_scrollbar()
+            .child(render_full_template_gallery(view, cx))
+            .into_any_element(),
     };
 
     div()
@@ -551,9 +511,26 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                 .when(view.stage_mode == StageMode::Editor, |d| {
                     d.child(div().flex().flex_wrap().items_center().gap_1().children(target_chips))
                 })
-                .when(view.stage_mode != StageMode::Editor, |d| {
+                .when(
+                    matches!(
+                        view.stage_mode,
+                        StageMode::StorefrontAppStore | StageMode::StorefrontGooglePlay
+                    ),
+                    |d| {
+                        d.child(badge_tag(
+                            lang.pick("Mô phỏng trang Store thực tế", "Simulated Storefront Preview"),
+                            accent_violet_soft(dark),
+                            accent_violet_text(dark),
+                        ))
+                    },
+                )
+                .when(view.stage_mode == StageMode::TemplateGallery, |d| {
                     d.child(badge_tag(
-                        lang.pick("Mô phỏng trang Store thực tế", "Simulated Storefront Preview"),
+                        format!(
+                            "{}+ {}",
+                            view.built_in_templates.len(),
+                            lang.pick("mẫu kéo thả", "draggable presets")
+                        ),
                         accent_violet_soft(dark),
                         accent_violet_text(dark),
                     ))
@@ -597,6 +574,153 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
     let can_prev = view.selected_slide > 0;
     let can_next = view.selected_slide + 1 < view.project.slides.len();
 
+    let slide_opt = view.project.slides.get(view.selected_slide);
+    let (
+        slide_layout,
+        slide_dev_ox,
+        slide_dev_oy,
+        slide_text_oy,
+        overlay_handles,
+    ) = if let Some(slide) = slide_opt {
+        let ovs: Vec<_> = slide
+            .overlays
+            .iter()
+            .enumerate()
+            .filter(|(_, ov)| ov.visible)
+            .map(|(oi, ov)| (oi, ov.x, ov.y, ov.width, ov.height, ov.display_label(lang)))
+            .collect();
+        (
+            slide.layout,
+            slide.device_offset_x,
+            slide.device_offset_y,
+            slide.text_offset_y,
+            ovs,
+        )
+    } else {
+        (SlideLayout::TextTop, 0.0, 0.0, 0.0, Vec::new())
+    };
+    let bounds_cell = view.canvas_bounds.clone();
+    let text_drag_lbl = lang.pick("Kéo khối chữ", "Drag text block").to_string();
+    let dev_drag_lbl = lang.pick("Kéo khung thiết bị", "Drag device frame").to_string();
+    let selected_ov = view.selected_overlay;
+    let show_handles = view.show_canvas_handles;
+    let snap_x = view.snap_guide_x;
+    let snap_y = view.snap_guide_y;
+
+    let (tx_frac, ty_frac, tw_frac, th_frac, dx_frac, dy_frac, dw_frac, dh_frac) =
+        match slide_layout {
+            SlideLayout::TextBottom => (
+                0.08,
+                0.70 + slide_text_oy,
+                0.84,
+                0.24,
+                0.20 + slide_dev_ox,
+                0.08 + slide_dev_oy,
+                0.60,
+                0.60,
+            ),
+            SlideLayout::SplitLeft => (
+                0.04,
+                0.08 + slide_text_oy,
+                0.56,
+                0.24,
+                0.26 + slide_dev_ox,
+                0.30 + slide_dev_oy,
+                0.62,
+                0.62,
+            ),
+            SlideLayout::SplitRight => (
+                0.40,
+                0.08 + slide_text_oy,
+                0.56,
+                0.24,
+                0.12 + slide_dev_ox,
+                0.30 + slide_dev_oy,
+                0.62,
+                0.62,
+            ),
+            _ => (
+                0.08,
+                0.05 + slide_text_oy,
+                0.84,
+                0.24,
+                0.20 + slide_dev_ox,
+                0.30 + slide_dev_oy,
+                0.60,
+                0.62,
+            ),
+        };
+
+    let ov_handle_els: Vec<_> = overlay_handles
+        .into_iter()
+        .map(|(oi, ox, oy, ow, oh, label)| {
+            let bw = (ow * canvas_w).max(36.0);
+            let bh = (oh * canvas_h).max(24.0);
+            let left = (ox * canvas_w - bw * 0.5).clamp(0.0, (canvas_w - bw).max(0.0));
+            let top = (oy * canvas_h - bh * 0.5).clamp(0.0, (canvas_h - bh).max(0.0));
+            let is_sel = selected_ov == Some(oi);
+            let ghost_lbl = label.clone();
+
+            div()
+                .id(format!("canvas-ov-{oi}"))
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(bw))
+                .h(px(bh))
+                .rounded_md()
+                .cursor_grab()
+                .border_color(if is_sel {
+                    rgb(0x8b5cf6)
+                } else {
+                    rgba(0xffffff00)
+                })
+                .when(is_sel, |d| d.border_2().bg(rgba(0x8b5cf614)))
+                .when(!is_sel, |d| {
+                    d.border_1().hover(|s| {
+                        s.border_color(rgba(0x8b5cf6aa))
+                            .bg(rgba(0x8b5cf610))
+                    })
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.select_overlay(Some(oi), window, cx);
+                }))
+                .on_drag(
+                    DraggedCanvasTarget {
+                        target: CanvasDragTarget::Overlay(oi),
+                        start_offset_x: ox,
+                        start_offset_y: oy,
+                    },
+                    move |_, _, _, cx| spawn_drag_ghost(ghost_lbl.clone(), "icons/move.svg", cx),
+                )
+                .when(is_sel, |d| {
+                    d.child(
+                        div()
+                            .id(format!("canvas-ov-del-{oi}"))
+                            .absolute()
+                            .top(px(-9.0))
+                            .right(px(-9.0))
+                            .size(px(18.0))
+                            .rounded_full()
+                            .bg(rgb(0xef4444))
+                            .text_color(rgb(0xffffff))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::BOLD)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .shadow_sm()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.delete_overlay(oi, window, cx);
+                            }))
+                            .child("×"),
+                    )
+                })
+        })
+        .collect();
+
     div()
         .id("editor-drop-stage")
         .size_full()
@@ -609,6 +733,15 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
         })
         .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
             this.handle_drop_image_for_slide(paths, false, window, cx);
+        }))
+        .drag_over::<DraggedTemplate>(|s, _, _, _| {
+            s.border_2()
+                .border_color(rgb(0x10b981))
+                .bg(rgba(0x10b98114))
+        })
+        .on_drop(cx.listener(|this, dragged: &DraggedTemplate, window, cx| {
+            let idx = this.selected_slide;
+            this.apply_template_to_slide(&dragged.template, idx, window, cx);
         }))
         .child(
             div()
@@ -659,13 +792,170 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
                                 .shadow_xl()
                                 .child(
                                     div()
+                                        .id("interactive-preview-canvas")
+                                        .relative()
+                                        .w(px(canvas_w))
+                                        .h(px(canvas_h))
                                         .rounded_xl()
                                         .overflow_hidden()
+                                        .drag_over::<DraggedTemplate>(|s, _, _, _| {
+                                            s.border_2().border_color(rgb(0x10b981))
+                                        })
+                                        .on_drop(cx.listener(
+                                            |this, dragged: &DraggedTemplate, window, cx| {
+                                                let idx = this.selected_slide;
+                                                this.apply_template_to_slide(
+                                                    &dragged.template,
+                                                    idx,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ))
+                                        .drag_over::<DraggedPaletteItem>(|s, _, _, _| {
+                                            s.border_2()
+                                                .border_color(rgb(0x8b5cf6))
+                                                .bg(rgba(0x8b5cf618))
+                                        })
+                                        .on_drop(cx.listener(
+                                            |this, dragged: &DraggedPaletteItem, window, cx| {
+                                                let (nx, ny) = this.normalized_drop_point(window);
+                                                this.add_overlay_at(
+                                                    dragged.preset,
+                                                    nx,
+                                                    ny,
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        ))
+                                        .on_drag_move(cx.listener(
+                                            |this,
+                                             ev: &DragMoveEvent<DraggedCanvasTarget>,
+                                             _,
+                                             cx| {
+                                                let drag = *ev.drag(cx);
+                                                this.handle_canvas_drag_move(&drag, ev, cx);
+                                            },
+                                        ))
+                                        .on_drop(cx.listener(
+                                            |this, _: &DraggedCanvasTarget, window, cx| {
+                                                this.finish_canvas_drag(window, cx);
+                                            },
+                                        ))
                                         .child(view.render_canvas_image(
                                             view.main_preview.as_ref(),
                                             canvas_w,
                                             canvas_h,
-                                        )),
+                                        ))
+                                        .child(
+                                            gpui_kit::canvas(
+                                                move |bounds, _, _| {
+                                                    bounds_cell.set(Some(bounds));
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .absolute()
+                                            .inset_0(),
+                                        )
+                                        .when(show_handles, |d| {
+                                            let t_left = (tx_frac * canvas_w)
+                                                .clamp(0.0, canvas_w * 0.8);
+                                            let t_top = (ty_frac * canvas_h)
+                                                .clamp(0.0, canvas_h * 0.82);
+                                            let d_left = (dx_frac * canvas_w)
+                                                .clamp(0.0, canvas_w * 0.72);
+                                            let d_top = (dy_frac * canvas_h)
+                                                .clamp(0.0, canvas_h * 0.72);
+                                            let t_lbl = text_drag_lbl.clone();
+                                            let d_lbl = dev_drag_lbl.clone();
+
+                                            d.child(
+                                                div()
+                                                    .id("canvas-drag-text")
+                                                    .absolute()
+                                                    .left(px(t_left))
+                                                    .top(px(t_top))
+                                                    .w(px(tw_frac * canvas_w))
+                                                    .h(px(th_frac * canvas_h))
+                                                    .rounded_md()
+                                                    .cursor_grab()
+                                                    .border_1()
+                                                    .border_color(rgba(0xffffff00))
+                                                    .hover(|s| {
+                                                        s.border_color(rgba(0x8b5cf6aa))
+                                                            .bg(rgba(0x8b5cf60d))
+                                                    })
+                                                    .on_drag(
+                                                        DraggedCanvasTarget {
+                                                            target: CanvasDragTarget::TextBlock,
+                                                            start_offset_x: 0.0,
+                                                            start_offset_y: slide_text_oy,
+                                                        },
+                                                        move |_, _, _, cx| {
+                                                            spawn_drag_ghost(
+                                                                t_lbl.clone(),
+                                                                "icons/type.svg",
+                                                                cx,
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("canvas-drag-device")
+                                                    .absolute()
+                                                    .left(px(d_left))
+                                                    .top(px(d_top))
+                                                    .w(px(dw_frac * canvas_w))
+                                                    .h(px(dh_frac * canvas_h))
+                                                    .rounded_xl()
+                                                    .cursor_grab()
+                                                    .border_1()
+                                                    .border_color(rgba(0xffffff00))
+                                                    .hover(|s| {
+                                                        s.border_color(rgba(0x38bdf8aa))
+                                                            .bg(rgba(0x38bdf80d))
+                                                    })
+                                                    .on_drag(
+                                                        DraggedCanvasTarget {
+                                                            target: CanvasDragTarget::Device,
+                                                            start_offset_x: slide_dev_ox,
+                                                            start_offset_y: slide_dev_oy,
+                                                        },
+                                                        move |_, _, _, cx| {
+                                                            spawn_drag_ghost(
+                                                                d_lbl.clone(),
+                                                                "icons/smartphone.svg",
+                                                                cx,
+                                                            )
+                                                        },
+                                                    ),
+                                            )
+                                            .children(ov_handle_els)
+                                            .when_some(snap_x, |d2, gx| {
+                                                d2.child(
+                                                    div()
+                                                        .absolute()
+                                                        .left(px(gx * canvas_w))
+                                                        .top_0()
+                                                        .w(px(1.5))
+                                                        .h_full()
+                                                        .bg(rgb(0xec4899)),
+                                                )
+                                            })
+                                            .when_some(snap_y, |d2, gy| {
+                                                d2.child(
+                                                    div()
+                                                        .absolute()
+                                                        .left_0()
+                                                        .top(px(gy * canvas_h))
+                                                        .w_full()
+                                                        .h(px(1.5))
+                                                        .bg(rgb(0xec4899)),
+                                                )
+                                            })
+                                        }),
                                 ),
                         )
                         .when(!slide_has_real_img, |d| {
@@ -794,6 +1084,26 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.zoom_in(cx);
+                            })),
+                        )
+                        .child(div().w(px(1.0)).h(px(18.0)).bg(t.border).mx_1())
+                        .child(
+                            toolbar_icon_btn(
+                                "hud-toggle-handles",
+                                "icons/move.svg",
+                                view.show_canvas_handles,
+                                false,
+                                lang.pick(
+                                    "Bật/tắt khung kéo thả trên canvas",
+                                    "Toggle canvas drag handles",
+                                ),
+                                None,
+                                dark,
+                                cx,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_canvas_handles = !this.show_canvas_handles;
+                                cx.notify();
                             })),
                         )
                         .child(div().w(px(1.0)).h(px(18.0)).bg(t.border).mx_1())
@@ -1044,7 +1354,10 @@ fn render_storefront_preview(
 // ---------------------------------------------------------------------------
 
 fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl IntoElement {
-    let t = cx.theme();
+    let (border_col, bg_col, sec_col, muted_fg) = {
+        let t = cx.theme();
+        (t.border, t.background, t.secondary, t.muted_foreground)
+    };
     let lang = view.ui_lang;
     let dark = view.dark_mode;
     let loc = view.project.active_locale.clone();
@@ -1052,16 +1365,23 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
         return div().w(px(348.0)).into_any_element();
     };
 
+    let ov_count = slide.overlays.len();
+    let layers_lbl = if ov_count > 0 {
+        format!("{}·{ov_count}", lang.pick("Lớp", "Layers"))
+    } else {
+        lang.pick("Lớp", "Layers").to_string()
+    };
+
     let ins_tabs = div()
         .flex()
         .gap_0p5()
-        .p(px(3.0))
+        .p(px(2.0))
         .rounded_lg()
         .border_1()
-        .border_color(t.border)
-        .bg(t.secondary.opacity(0.4))
+        .border_color(border_col)
+        .bg(sec_col.opacity(0.4))
         .child(
-            div().flex_1().child(
+            div().flex_1().min_w_0().child(
                 seg_item(
                     "ins-tab-content",
                     Some("icons/type.svg"),
@@ -1071,6 +1391,9 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     cx,
                 )
                 .w_full()
+                .px_1()
+                .py_1()
+                .text_size(px(11.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.screenshot_inspector_tab = ScreenshotInspectorTab::Content;
                     cx.notify();
@@ -1078,7 +1401,7 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
             ),
         )
         .child(
-            div().flex_1().child(
+            div().flex_1().min_w_0().child(
                 seg_item(
                     "ins-tab-design",
                     Some("icons/palette.svg"),
@@ -1088,6 +1411,9 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     cx,
                 )
                 .w_full()
+                .px_1()
+                .py_1()
+                .text_size(px(11.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.screenshot_inspector_tab = ScreenshotInspectorTab::Design;
                     cx.notify();
@@ -1095,7 +1421,27 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
             ),
         )
         .child(
-            div().flex_1().child(
+            div().flex_1().min_w_0().child(
+                seg_item(
+                    "ins-tab-layers",
+                    Some("icons/layers.svg"),
+                    layers_lbl,
+                    view.screenshot_inspector_tab == ScreenshotInspectorTab::Layers,
+                    dark,
+                    cx,
+                )
+                .w_full()
+                .px_1()
+                .py_1()
+                .text_size(px(11.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.screenshot_inspector_tab = ScreenshotInspectorTab::Layers;
+                    cx.notify();
+                })),
+            ),
+        )
+        .child(
+            div().flex_1().min_w_0().child(
                 seg_item(
                     "ins-tab-device",
                     Some("icons/smartphone.svg"),
@@ -1105,6 +1451,9 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     cx,
                 )
                 .w_full()
+                .px_1()
+                .py_1()
+                .text_size(px(11.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.screenshot_inspector_tab = ScreenshotInspectorTab::Device;
                     cx.notify();
@@ -1126,22 +1475,35 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                 .filter(|s| !s.is_empty());
             let cur_font = slide.font_family.clone();
             let head_scale = slide.headline_scale;
+            let loc_is_rtl = shipapp_core::is_rtl_locale(&loc);
+            let loc_head_empty = slide
+                .texts
+                .get(&loc)
+                .is_none_or(|tx| tx.headline.trim().is_empty());
 
-            let font_chips = ["DejaVu Sans", "Liberation Sans", "Sans-Serif"]
-                .into_iter()
-                .map(|fam| {
-                    let active = cur_font.eq_ignore_ascii_case(fam);
-                    pill_chip(format!("font-{fam}"), fam, active, dark, cx).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.record_undo();
-                            if let Some(s) = this.project.slides.get_mut(this.selected_slide) {
-                                s.font_family = fam.to_string();
-                                this.mark_dirty(cx);
-                                this.schedule_render_all(cx);
-                            }
-                        },
-                    ))
-                });
+            let font_chips = [
+                (
+                    "Sans-Serif",
+                    lang.pick("Auto (Đa ngôn ngữ)", "Auto (Multilingual)"),
+                ),
+                ("DejaVu Sans", "DejaVu Sans"),
+                ("Liberation Sans", "Liberation Sans"),
+            ]
+            .into_iter()
+            .map(|(fam, lbl)| {
+                let active = cur_font.eq_ignore_ascii_case(fam)
+                    || (fam == "Sans-Serif" && cur_font.trim().is_empty());
+                pill_chip(format!("font-{fam}"), lbl, active, dark, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.record_undo();
+                        if let Some(s) = this.project.slides.get_mut(this.selected_slide) {
+                            s.font_family = fam.to_string();
+                            this.mark_dirty(cx);
+                            this.schedule_render_all(cx);
+                        }
+                    },
+                ))
+            });
 
             div()
                 .flex()
@@ -1271,11 +1633,41 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                     tr(lang, TextKey::SectionLocalizedCopy),
                                     cx,
                                 ))
-                                .child(badge_tag(
-                                    loc,
-                                    accent_violet_soft(dark),
-                                    accent_violet_text(dark),
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .when(loc_is_rtl, |d| {
+                                            d.child(badge_tag(
+                                                "RTL",
+                                                rgba(0xf59e0b2e).into(),
+                                                rgb(0xfbbf24).into(),
+                                            ))
+                                        })
+                                        .when(loc_head_empty, |d| {
+                                            d.child(
+                                                pill_chip(
+                                                    "btn-fill-starter",
+                                                    lang.pick("Điền mẫu", "Fill Starter"),
+                                                    false,
+                                                    dark,
+                                                    cx,
+                                                )
+                                                .px_2()
+                                                .py(px(1.0))
+                                                .text_size(px(10.0))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.fill_starter_for_active_locale(window, cx);
+                                                })),
+                                            )
+                                        })
+                                        .child(badge_tag(
+                                            loc,
+                                            accent_violet_soft(dark),
+                                            accent_violet_text(dark),
+                                        )),
+                                ),
                         )
                         .child(
                             div()
@@ -1329,7 +1721,7 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(t.muted_foreground)
+                                                .text_color(muted_fg)
                                                 .child(format!("{:.0}%", head_scale * 100.0)),
                                         ),
                                 )
@@ -1381,8 +1773,8 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                 .p(px(2.0))
                                 .rounded_lg()
                                 .border_1()
-                                .border_color(t.border)
-                                .bg(t.secondary.opacity(0.4))
+                                .border_color(border_col)
+                                .bg(sec_col.opacity(0.4))
                                 .child(
                                     div().flex_1().child(
                                         seg_item(
@@ -1516,7 +1908,7 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(t.muted_foreground)
+                                                    .text_color(muted_fg)
                                                     .child(format!("{grad_angle:.0}°")),
                                             ),
                                     )
@@ -1607,13 +1999,42 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                 ),
                         ),
                 )
+                .child({
+                    let cur_deco = slide.decoration;
+                    let deco_chips = DecorationStyle::ALL.iter().map(|&deco| {
+                        pill_chip(
+                            format!("deco-{deco:?}"),
+                            deco.label(lang),
+                            cur_deco == deco,
+                            dark,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.record_undo();
+                            if let Some(s) = this.project.slides.get_mut(this.selected_slide) {
+                                s.decoration = deco;
+                                this.mark_dirty(cx);
+                                this.schedule_render_all(cx);
+                            }
+                        }))
+                    });
+                    section_card(cx)
+                        .child(section_header(
+                            "icons/grid-3x3.svg",
+                            lang.pick("Họa tiết nền", "Background Pattern"),
+                            cx,
+                        ))
+                        .child(div().flex().flex_wrap().gap_1p5().children(deco_chips))
+                })
                 .into_any_element()
         }
+        ScreenshotInspectorTab::Layers => render_layers_inspector(view, cx).into_any_element(),
         ScreenshotInspectorTab::Device => {
             let layout = slide.layout;
             let frame = slide.device_frame;
             let show_shadow = slide.show_shadow;
             let dev_scale = slide.device_scale;
+            let dev_ox = slide.device_offset_x;
             let dev_oy = slide.device_offset_y;
 
             let layout_cards = SlideLayout::ALL.iter().map(|&l| {
@@ -1682,11 +2103,33 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(t.muted_foreground)
+                                                .text_color(muted_fg)
                                                 .child(format!("{:.0}%", dev_scale * 100.0)),
                                         ),
                                 )
                                 .child(Slider::new(&view.device_scale_slider)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .justify_between()
+                                        .child(field_label(
+                                            lang.pick("Dịch ngang (X)", "Horizontal Offset (X)"),
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(muted_fg)
+                                                .child(format!("{:+.2}", dev_ox)),
+                                        ),
+                                )
+                                .child(Slider::new(&view.device_offset_x_slider)),
                         )
                         .child(
                             div()
@@ -1704,7 +2147,7 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                         .child(
                                             div()
                                                 .text_xs()
-                                                .text_color(t.muted_foreground)
+                                                .text_color(muted_fg)
                                                 .child(format!("{:+.2}", dev_oy)),
                                         ),
                                 )
@@ -1744,7 +2187,9 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                             this.project.slides.get_mut(this.selected_slide)
                                         {
                                             s.device_scale = 1.0;
+                                            s.device_offset_x = 0.0;
                                             s.device_offset_y = 0.0;
+                                            s.text_offset_y = 0.0;
                                             this.sync_controls_from_model(window, cx);
                                             this.mark_dirty(cx);
                                             this.schedule_render_all(cx);
@@ -1764,9 +2209,9 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
         .flex()
         .flex_col()
         .border_l_1()
-        .border_color(t.border)
-        .bg(t.background)
-        .child(div().p_2p5().border_b_1().border_color(t.border).child(ins_tabs))
+        .border_color(border_col)
+        .bg(bg_col)
+        .child(div().p_2p5().border_b_1().border_color(border_col).child(ins_tabs))
         .child(
             div()
                 .id("right-inspector-scroll")

@@ -10,7 +10,7 @@ use tiny_skia::{
     PathBuilder, Pixmap, PixmapPaint, Point, RadialGradient, Rect, SpreadMode, Stroke, Transform,
 };
 
-use crate::model::{BackgroundStyle, HexColor};
+use crate::model::{BackgroundStyle, DecorationStyle, HexColor};
 
 pub fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<SkPath> {
     let r = r.max(0.0).min(w * 0.5).min(h * 0.5);
@@ -244,6 +244,211 @@ pub fn paint_background(pixmap: &mut Pixmap, bg: &BackgroundStyle) {
                     pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
                 }
             }
+        }
+    }
+}
+
+pub fn paint_decoration(
+    pixmap: &mut Pixmap,
+    decoration: DecorationStyle,
+    accent: HexColor,
+    light_surface: bool,
+) {
+    let w = pixmap.width() as f32;
+    let h = pixmap.height() as f32;
+    let min_d = w.min(h);
+    let max_d = w.max(h);
+
+    match decoration {
+        DecorationStyle::None => {}
+        DecorationStyle::DotMatrix => {
+            let step = (min_d / 16.0).max(16.0);
+            let dot_r = (step * 0.065).max(1.2);
+            let col = if light_surface {
+                Color::from_rgba8(15, 23, 42, 24)
+            } else {
+                Color::from_rgba8(255, 255, 255, 26)
+            };
+            let mut paint = Paint::default();
+            paint.set_color(col);
+            paint.anti_alias = true;
+            let mut y = step * 0.5;
+            while y < h {
+                let mut x = step * 0.5;
+                while x < w {
+                    if let Some(p) = circle_path(x, y, dot_r) {
+                        pixmap.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
+                    }
+                    x += step;
+                }
+                y += step;
+            }
+        }
+        DecorationStyle::DiagonalStripes => {
+            let band_w = (min_d * 0.085).max(18.0);
+            let step = band_w * 2.4;
+            let col = if light_surface {
+                accent.with_alpha(16).to_skia_color()
+            } else {
+                Color::from_rgba8(255, 255, 255, 13)
+            };
+            let mut paint = Paint::default();
+            paint.set_color(col);
+            paint.anti_alias = true;
+            let rot = Transform::from_rotate_at(-32.0, w * 0.5, h * 0.5);
+            let mut x = -max_d * 0.6;
+            while x < max_d * 1.4 {
+                if let Some(rect) = Rect::from_xywh(x, -max_d * 0.6, band_w, max_d * 2.2) {
+                    let path = PathBuilder::from_rect(rect);
+                    pixmap.fill_path(&path, &paint, FillRule::Winding, rot, None);
+                }
+                x += step;
+            }
+        }
+        DecorationStyle::ConcentricRings => {
+            let cx = w * 0.5;
+            let cy = h * 0.54;
+            let col = if light_surface {
+                accent.with_alpha(30).to_skia_color()
+            } else {
+                Color::from_rgba8(255, 255, 255, 24)
+            };
+            let mut paint = Paint::default();
+            paint.set_color(col);
+            paint.anti_alias = true;
+            let stroke = Stroke {
+                width: (min_d / 360.0).max(1.2),
+                ..Default::default()
+            };
+            for mult in [0.28_f32, 0.44, 0.62, 0.82] {
+                if let Some(path) = circle_path(cx, cy, min_d * mult) {
+                    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+                }
+            }
+        }
+        DecorationStyle::CornerOrbs => {
+            let a1 = if light_surface { 34 } else { 42 };
+            let a2 = if light_surface { 26 } else { 32 };
+            draw_radial_orb(
+                pixmap,
+                w * 0.92,
+                h * 0.08,
+                min_d * 0.55,
+                accent.with_alpha(a1).to_skia_color(),
+                accent.with_alpha(0).to_skia_color(),
+            );
+            draw_radial_orb(
+                pixmap,
+                w * 0.08,
+                h * 0.90,
+                min_d * 0.60,
+                accent.with_alpha(a2).to_skia_color(),
+                accent.with_alpha(0).to_skia_color(),
+            );
+        }
+        DecorationStyle::BottomWave => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(0.0, h * 0.78);
+            pb.cubic_to(w * 0.28, h * 0.66, w * 0.62, h * 0.88, w, h * 0.74);
+            pb.line_to(w, h);
+            pb.line_to(0.0, h);
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(if light_surface {
+                    accent.with_alpha(26).to_skia_color()
+                } else {
+                    accent.with_alpha(48).to_skia_color()
+                });
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            let mut pb2 = PathBuilder::new();
+            pb2.move_to(0.0, h * 0.86);
+            pb2.cubic_to(w * 0.35, h * 0.94, w * 0.70, h * 0.76, w, h * 0.84);
+            pb2.line_to(w, h);
+            pb2.line_to(0.0, h);
+            pb2.close();
+            if let Some(path) = pb2.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(if light_surface {
+                    accent.with_alpha(18).to_skia_color()
+                } else {
+                    Color::from_rgba8(255, 255, 255, 16)
+                });
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+        DecorationStyle::GeometricSplit => {
+            let mut pb = PathBuilder::new();
+            pb.move_to(0.0, h * 0.56);
+            pb.line_to(w, h * 0.34);
+            pb.line_to(w, h);
+            pb.line_to(0.0, h);
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(if light_surface {
+                    accent.with_alpha(18).to_skia_color()
+                } else {
+                    Color::from_rgba8(255, 255, 255, 12)
+                });
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+            let mut line = PathBuilder::new();
+            line.move_to(0.0, h * 0.56);
+            line.line_to(w, h * 0.34);
+            if let Some(path) = line.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(accent.with_alpha(if light_surface { 44 } else { 64 }).to_skia_color());
+                paint.anti_alias = true;
+                let stroke = Stroke {
+                    width: (min_d / 320.0).max(1.2),
+                    ..Default::default()
+                };
+                pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        DecorationStyle::GlowGrid => {
+            let step = (min_d / 14.0).max(20.0);
+            let grid_color = if light_surface {
+                Color::from_rgba8(15, 23, 42, 16)
+            } else {
+                Color::from_rgba8(255, 255, 255, 18)
+            };
+            let mut paint = Paint::default();
+            paint.set_color(grid_color);
+            paint.anti_alias = true;
+            let stroke = Stroke {
+                width: (min_d / 720.0).max(0.8),
+                ..Default::default()
+            };
+            let mut pb = PathBuilder::new();
+            let mut x = 0.0;
+            while x <= w {
+                pb.move_to(x, 0.0);
+                pb.line_to(x, h);
+                x += step;
+            }
+            let mut y = 0.0;
+            while y <= h {
+                pb.move_to(0.0, y);
+                pb.line_to(w, y);
+                y += step;
+            }
+            if let Some(path) = pb.finish() {
+                pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+            draw_radial_orb(
+                pixmap,
+                w * 0.5,
+                h * 0.32,
+                min_d * 0.58,
+                accent.with_alpha(if light_surface { 26 } else { 42 }).to_skia_color(),
+                accent.with_alpha(0).to_skia_color(),
+            );
         }
     }
 }

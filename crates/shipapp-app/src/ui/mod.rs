@@ -4,16 +4,21 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{ActiveTheme, Theme, ThemeMode, WindowExt};
 use gpui_kit::{
-    App, AppContext, Context, Entity, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, PathPromptOptions, Render, RenderImage, Styled,
-    StyledImage, Subscription, Window, div, px,
+    App, AppContext, Bounds, Context, DragMoveEvent, Entity, ExternalPaths, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, PathPromptOptions, Pixels, Render,
+    RenderImage, Styled, StyledImage, Subscription, Window, div, px,
 };
 use shipapp_core::{
-    BackgroundStyle, DeviceTarget, ExportProgress, ExportSummary, HexColor, IconMask, RenderEngine,
-    ShipProject, UiLang, ValidationReport, export_project, load_project,
-    make_relative_if_possible, save_project, validate_project,
+    BackgroundStyle, DesignTemplate, DeviceTarget, ExportProgress, ExportSummary, HexColor,
+    IconMask, OverlayContent, RenderEngine, ShipProject, TemplateCategory, UiLang,
+    ValidationReport, built_in_templates, export_project, find_store_locale,
+    format_export_complete, load_project, load_ui_lang, load_user_templates,
+    make_relative_if_possible, merge_custom_templates, save_project, save_ui_lang,
+    save_user_templates, validate_project,
 };
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -25,15 +30,19 @@ use crate::actions::{
 };
 use crate::history::UndoHistory;
 use crate::preview::pixmap_to_render_image;
+use crate::ui::drag::{CanvasDragTarget, DraggedCanvasTarget, OverlayPreset, snap_axis};
 use crate::ui::helpers::{hex_to_hsla, hsla_to_hex};
 
+pub mod drag;
 pub mod export_view;
 pub mod feature_graphic_view;
 pub mod header;
 pub mod helpers;
 pub mod icon_view;
+pub mod layers_inspector;
 pub mod screenshots_view;
 pub mod status_bar;
+pub mod templates_gallery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -53,6 +62,7 @@ pub enum LeftRailTab {
 pub enum ScreenshotInspectorTab {
     Content,
     Design,
+    Layers,
     Device,
 }
 
@@ -67,6 +77,7 @@ pub enum StageMode {
     Editor,
     StorefrontAppStore,
     StorefrontGooglePlay,
+    TemplateGallery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,6 +115,24 @@ pub struct ShipAppView {
     pub selected_slide: usize,
     pub preview_target: DeviceTarget,
 
+    // 100+ Template catalog & custom template library
+    pub built_in_templates: Vec<DesignTemplate>,
+    pub user_templates: Vec<DesignTemplate>,
+    pub template_category_filter: Option<TemplateCategory>,
+    pub template_tone_filter: Option<bool>,
+    pub template_search_query: String,
+
+    // Interactive drag-and-drop & overlay layer state
+    pub selected_overlay: Option<usize>,
+    pub canvas_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub active_drag_target: Option<CanvasDragTarget>,
+    pub drag_undo_recorded: bool,
+    pub drag_start_pointer: Option<(f32, f32)>,
+    pub snap_guide_x: Option<f32>,
+    pub snap_guide_y: Option<f32>,
+    pub show_canvas_handles: bool,
+    pub drag_render_gen: u64,
+
     // Undo / Redo history
     pub history: UndoHistory,
 
@@ -140,6 +169,10 @@ pub struct ShipAppView {
     pub fg_tagline_input: Entity<TextareaState>,
     pub new_locale_input: Entity<InputState>,
     pub output_dir_input: Entity<InputState>,
+    pub template_search_input: Entity<InputState>,
+    pub custom_template_name_input: Entity<InputState>,
+    pub overlay_text_input: Entity<InputState>,
+    pub overlay_subtext_input: Entity<InputState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -154,13 +187,19 @@ pub struct ShipAppView {
     pub fg_tagline_color_picker: Entity<ColorPickerState>,
     pub icon_bg_picker: Entity<ColorPickerState>,
     pub icon_accent_picker: Entity<ColorPickerState>,
+    pub overlay_bg_picker: Entity<ColorPickerState>,
+    pub overlay_text_picker: Entity<ColorPickerState>,
 
     // Sliders
     pub device_scale_slider: Entity<SliderState>,
+    pub device_offset_x_slider: Entity<SliderState>,
     pub device_offset_y_slider: Entity<SliderState>,
     pub headline_scale_slider: Entity<SliderState>,
     pub gradient_angle_slider: Entity<SliderState>,
     pub icon_padding_slider: Entity<SliderState>,
+    pub overlay_width_slider: Entity<SliderState>,
+    pub overlay_opacity_slider: Entity<SliderState>,
+    pub overlay_rotation_slider: Entity<SliderState>,
 }
 
 impl Focusable for ShipAppView {
@@ -198,6 +237,10 @@ impl ShipAppView {
         let fg_tagline_input = mk_textarea(window, cx, "Thông điệp ngắn…", 2);
         let new_locale_input = mk_input(window, cx, "pt-BR, th, id…");
         let output_dir_input = mk_input(window, cx, "./dist/store_assets");
+        let template_search_input = mk_input(window, cx, "Tìm mẫu (vd: fintech, tím, sáng)…");
+        let custom_template_name_input = mk_input(window, cx, "Tên mẫu của bạn…");
+        let overlay_text_input = mk_input(window, cx, "Nội dung nhãn / giá trị…");
+        let overlay_subtext_input = mk_input(window, cx, "Nhãn phụ…");
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -211,6 +254,8 @@ impl ShipAppView {
         let fg_tagline_color_picker = mk_color(window, cx, HexColor::rgba(226, 232, 240, 235));
         let icon_bg_picker = mk_color(window, cx, project.icon.background_color);
         let icon_accent_picker = mk_color(window, cx, project.icon.monogram_accent);
+        let overlay_bg_picker = mk_color(window, cx, HexColor::rgba(124, 58, 237, 232));
+        let overlay_text_picker = mk_color(window, cx, HexColor::WHITE);
 
         let device_scale_slider = cx.new(|_| {
             SliderState::new()
@@ -218,6 +263,13 @@ impl ShipAppView {
                 .max(1.28)
                 .step(0.02)
                 .default_value(1.0)
+        });
+        let device_offset_x_slider = cx.new(|_| {
+            SliderState::new()
+                .min(-0.24)
+                .max(0.24)
+                .step(0.005)
+                .default_value(0.0)
         });
         let device_offset_y_slider = cx.new(|_| {
             SliderState::new()
@@ -246,6 +298,27 @@ impl ShipAppView {
                 .max(30.0)
                 .step(1.0)
                 .default_value(12.0)
+        });
+        let overlay_width_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.10)
+                .max(0.92)
+                .step(0.01)
+                .default_value(0.40)
+        });
+        let overlay_opacity_slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.15)
+                .max(1.0)
+                .step(0.02)
+                .default_value(0.96)
+        });
+        let overlay_rotation_slider = cx.new(|_| {
+            SliderState::new()
+                .min(-25.0)
+                .max(25.0)
+                .step(0.5)
+                .default_value(0.0)
         });
 
         let mut subscriptions = Vec::new();
@@ -540,13 +613,132 @@ impl ShipAppView {
             this.mark_dirty(cx);
             this.schedule_render_all(cx);
         }));
+        subscriptions.push(sub_slider(&device_offset_x_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("dev_ox");
+            if let Some(slide) = this.project.slides.get_mut(this.selected_slide) {
+                slide.device_offset_x = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_input(&template_search_input, cx, |this, val, cx| {
+            this.template_search_query = val;
+            cx.notify();
+        }));
+        subscriptions.push(sub_input(&overlay_text_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("ov_text");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                match &mut ov.content {
+                    OverlayContent::BadgePill { text }
+                    | OverlayContent::TextCallout { text, .. } => *text = val,
+                    OverlayContent::MetricCard { value, .. } => *value = val,
+                    _ => {}
+                }
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_input(&overlay_subtext_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("ov_sub");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(OverlayContent::MetricCard { label, .. }) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+                    .map(|o| &mut o.content)
+            {
+                *label = val;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&overlay_bg_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("ov_bg");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                ov.bg_color = col;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_color(&overlay_text_picker, cx, |this, col, cx| {
+            this.record_undo_coalesced("ov_fg");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                ov.text_color = col;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&overlay_width_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("ov_w");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                ov.width = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&overlay_opacity_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("ov_op");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                ov.opacity = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+        subscriptions.push(sub_slider(&overlay_rotation_slider, cx, |this, v, cx| {
+            this.record_undo_coalesced("ov_rot");
+            if let Some(ov_idx) = this.selected_overlay
+                && let Some(ov) = this
+                    .project
+                    .slides
+                    .get_mut(this.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+            {
+                ov.rotation_deg = v;
+                this.mark_dirty(cx);
+                this.schedule_render_all(cx);
+            }
+        }));
+
+        let built_in = built_in_templates();
+        let user_tpls = load_user_templates();
 
         let mut view = Self {
             focus_handle,
             project,
             project_path: None,
             dirty: false,
-            ui_lang: UiLang::Vi,
+            ui_lang: load_ui_lang(),
             dark_mode: true,
             active_tab: ActiveTab::Screenshots,
             left_rail_tab: LeftRailTab::Slides,
@@ -557,6 +749,20 @@ impl ShipAppView {
             validation_filter: ValidationFilter::All,
             selected_slide: 0,
             preview_target: DeviceTarget::IosPhone63,
+            built_in_templates: built_in,
+            user_templates: user_tpls,
+            template_category_filter: None,
+            template_tone_filter: None,
+            template_search_query: String::new(),
+            selected_overlay: None,
+            canvas_bounds: Rc::new(Cell::new(None)),
+            active_drag_target: None,
+            drag_undo_recorded: false,
+            drag_start_pointer: None,
+            snap_guide_x: None,
+            snap_guide_y: None,
+            show_canvas_handles: true,
+            drag_render_gen: 0,
             history: UndoHistory::new(),
             engine,
             main_preview: None,
@@ -584,6 +790,10 @@ impl ShipAppView {
             fg_tagline_input,
             new_locale_input,
             output_dir_input,
+            template_search_input,
+            custom_template_name_input,
+            overlay_text_input,
+            overlay_subtext_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -596,11 +806,17 @@ impl ShipAppView {
             fg_tagline_color_picker,
             icon_bg_picker,
             icon_accent_picker,
+            overlay_bg_picker,
+            overlay_text_picker,
             device_scale_slider,
+            device_offset_x_slider,
             device_offset_y_slider,
             headline_scale_slider,
             gradient_angle_slider,
             icon_padding_slider,
+            overlay_width_slider,
+            overlay_opacity_slider,
+            overlay_rotation_slider,
         };
 
         view.sync_controls_from_model(window, cx);
@@ -708,51 +924,83 @@ impl ShipAppView {
         let slide_txt = self.project.resolve_slide_text(self.selected_slide, &loc);
         let fg_txt = self.project.resolve_banner_text(&loc);
 
-        let (bg_p, bg_s, bg_t, head_c, sub_c, badge_bg, dev_scale, dev_oy, head_scale, grad_angle) =
+        let (
+            bg_p,
+            bg_s,
+            bg_t,
+            head_c,
+            sub_c,
+            badge_bg,
+            dev_scale,
+            dev_ox,
+            dev_oy,
+            head_scale,
+            grad_angle,
+        ) = self
+            .project
+            .slides
+            .get(self.selected_slide)
+            .map(|s| {
+                let (p, sec, ter, ang) = match &s.background {
+                    BackgroundStyle::Solid { color } => (*color, *color, *color, 145.0),
+                    BackgroundStyle::LinearGradient {
+                        start,
+                        mid,
+                        end,
+                        angle_deg,
+                    } => (*start, *end, mid.unwrap_or(*end), *angle_deg),
+                    BackgroundStyle::MeshGlow {
+                        base,
+                        glow_primary,
+                        glow_secondary,
+                        ..
+                    } => (*base, *glow_primary, *glow_secondary, 145.0),
+                };
+                (
+                    p,
+                    sec,
+                    ter,
+                    s.headline_color,
+                    s.subtitle_color,
+                    s.badge_bg,
+                    s.device_scale,
+                    s.device_offset_x,
+                    s.device_offset_y,
+                    s.headline_scale,
+                    ang,
+                )
+            })
+            .unwrap_or((
+                HexColor::rgb(13, 12, 34),
+                HexColor::rgb(124, 58, 237),
+                HexColor::rgb(14, 165, 233),
+                HexColor::WHITE,
+                HexColor::rgba(226, 232, 240, 230),
+                HexColor::rgba(255, 255, 255, 48),
+                1.0,
+                0.0,
+                0.0,
+                1.0,
+                145.0,
+            ));
+
+        let ov_sync = self.selected_overlay.and_then(|oi| {
             self.project
                 .slides
                 .get(self.selected_slide)
-                .map(|s| {
-                    let (p, sec, ter, ang) = match &s.background {
-                        BackgroundStyle::Solid { color } => (*color, *color, *color, 145.0),
-                        BackgroundStyle::LinearGradient {
-                            start,
-                            mid,
-                            end,
-                            angle_deg,
-                        } => (*start, *end, mid.unwrap_or(*end), *angle_deg),
-                        BackgroundStyle::MeshGlow {
-                            base,
-                            glow_primary,
-                            glow_secondary,
-                            ..
-                        } => (*base, *glow_primary, *glow_secondary, 145.0),
+                .and_then(|s| s.overlays.get(oi))
+                .map(|o| {
+                    let (t1, t2) = match &o.content {
+                        OverlayContent::BadgePill { text }
+                        | OverlayContent::TextCallout { text, .. } => (text.clone(), String::new()),
+                        OverlayContent::MetricCard { value, label } => {
+                            (value.clone(), label.clone())
+                        }
+                        _ => (String::new(), String::new()),
                     };
-                    (
-                        p,
-                        sec,
-                        ter,
-                        s.headline_color,
-                        s.subtitle_color,
-                        s.badge_bg,
-                        s.device_scale,
-                        s.device_offset_y,
-                        s.headline_scale,
-                        ang,
-                    )
+                    (t1, t2, o.bg_color, o.text_color, o.width, o.opacity, o.rotation_deg)
                 })
-                .unwrap_or((
-                    HexColor::rgb(13, 12, 34),
-                    HexColor::rgb(124, 58, 237),
-                    HexColor::rgb(14, 165, 233),
-                    HexColor::WHITE,
-                    HexColor::rgba(226, 232, 240, 230),
-                    HexColor::rgba(255, 255, 255, 48),
-                    1.0,
-                    0.0,
-                    1.0,
-                    145.0,
-                ));
+        });
 
         let (fg_p, fg_s) = match &self.project.feature_graphic.background {
             BackgroundStyle::Solid { color } => (*color, *color),
@@ -810,6 +1058,8 @@ impl ShipAppView {
 
         self.device_scale_slider
             .update(cx, |s, cx| s.set_value(dev_scale, window, cx));
+        self.device_offset_x_slider
+            .update(cx, |s, cx| s.set_value(dev_ox, window, cx));
         self.device_offset_y_slider
             .update(cx, |s, cx| s.set_value(dev_oy, window, cx));
         self.headline_scale_slider
@@ -818,6 +1068,23 @@ impl ShipAppView {
             .update(cx, |s, cx| s.set_value(grad_angle, window, cx));
         self.icon_padding_slider
             .update(cx, |s, cx| s.set_value(icon_pad, window, cx));
+
+        if let Some((t1, t2, obg, ofg, ow, oop, orot)) = ov_sync {
+            self.overlay_text_input
+                .update(cx, |s, cx| s.set_value(t1, window, cx));
+            self.overlay_subtext_input
+                .update(cx, |s, cx| s.set_value(t2, window, cx));
+            self.overlay_bg_picker
+                .update(cx, |s, cx| s.set_value(hex_to_hsla(obg), window, cx));
+            self.overlay_text_picker
+                .update(cx, |s, cx| s.set_value(hex_to_hsla(ofg), window, cx));
+            self.overlay_width_slider
+                .update(cx, |s, cx| s.set_value(ow, window, cx));
+            self.overlay_opacity_slider
+                .update(cx, |s, cx| s.set_value(oop, window, cx));
+            self.overlay_rotation_slider
+                .update(cx, |s, cx| s.set_value(orot, window, cx));
+        }
 
         self.syncing_inputs = false;
     }
@@ -1441,11 +1708,7 @@ impl ShipAppView {
                         let ms = summary.elapsed_ms;
                         view.validation = summary.validation.clone();
                         view.last_export_summary = Some(summary);
-                        let msg = if view.ui_lang == UiLang::Vi {
-                            format!("Đã xuất xong {count} file trong {ms} ms!")
-                        } else {
-                            format!("Exported {count} files in {ms} ms!")
-                        };
+                        let msg = format_export_complete(view.ui_lang, count, ms);
                         let _ = win_handle.update(cx, |_, window, cx| {
                             window.push_notification(Notification::success(msg), cx);
                         });
@@ -1475,6 +1738,14 @@ impl ShipAppView {
         }
     }
 
+    pub fn set_ui_lang(&mut self, lang: UiLang, cx: &mut Context<Self>) {
+        if self.ui_lang != lang {
+            self.ui_lang = lang;
+            let _ = save_ui_lang(lang);
+            cx.notify();
+        }
+    }
+
     pub fn switch_locale(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.project.active_locale == code {
             return;
@@ -1485,6 +1756,75 @@ impl ShipAppView {
         cx.notify();
     }
 
+    pub fn add_locale_with_starter(
+        &mut self,
+        code: &str,
+        name: &str,
+        switch: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let code = code.trim();
+        if code.is_empty() {
+            return;
+        }
+        self.record_undo();
+        self.project.ensure_locale_with_starter(code, name);
+        if switch {
+            self.project.active_locale = code.to_string();
+        }
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
+
+    pub fn add_locale_pack(
+        &mut self,
+        codes: &[&str],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        let mut added = 0usize;
+        for &code in codes {
+            let existed = self.project.locales.iter().any(|l| l.code == code);
+            if let Some(spec) = find_store_locale(code) {
+                self.project
+                    .ensure_locale_with_starter(spec.code, spec.native_name);
+            } else {
+                self.project.ensure_locale_with_starter(code, code);
+            }
+            if !existed {
+                added += 1;
+            }
+        }
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.refresh_validation(cx);
+        self.schedule_render_all(cx);
+        let msg = if added > 0 {
+            format!("+{added} {}", self.ui_lang.pick("ngôn ngữ đã thêm", "locales added"))
+        } else {
+            self.ui_lang
+                .pick("Các ngôn ngữ trong gói đã có sẵn", "All locales in pack already added")
+                .to_string()
+        };
+        window.push_notification(Notification::success(msg), cx);
+    }
+
+    pub fn fill_starter_for_active_locale(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        let loc = self.project.active_locale.clone();
+        self.project.fill_starter_copy_for_locale(&loc);
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
+
     pub fn select_recommended_targets(&mut self, cx: &mut Context<Self>) {
         self.record_undo();
         self.project.enabled_targets = vec![
@@ -1493,6 +1833,483 @@ impl ShipAppView {
             DeviceTarget::PlayPhonePortrait,
         ];
         self.mark_dirty(cx);
+    }
+
+    // -----------------------------------------------------------------------
+    // 100+ Template Catalog & Custom Template Library
+    // -----------------------------------------------------------------------
+
+    pub fn custom_templates_all(&self) -> Vec<DesignTemplate> {
+        merge_custom_templates(&self.project.custom_templates, &self.user_templates)
+    }
+
+    pub fn all_templates(&self) -> Vec<DesignTemplate> {
+        let mut all = self.custom_templates_all();
+        all.extend(self.built_in_templates.iter().cloned());
+        all
+    }
+
+    pub fn filtered_templates(&self) -> Vec<DesignTemplate> {
+        let q = self.template_search_query.trim().to_lowercase();
+        let active_lang = self.ui_lang;
+        let all = self.all_templates();
+        all.into_iter()
+            .filter(|tpl| {
+                if let Some(cat) = self.template_category_filter {
+                    if cat == TemplateCategory::Custom {
+                        if !tpl.is_custom {
+                            return false;
+                        }
+                    } else if tpl.category != cat {
+                        return false;
+                    }
+                }
+                if let Some(want_light) = self.template_tone_filter
+                    && tpl.is_light() != want_light
+                {
+                    return false;
+                }
+                if !q.is_empty() {
+                    let hay = format!(
+                        "{} {} {} {} {} {} {}",
+                        tpl.name_vi,
+                        tpl.name_en,
+                        tpl.category.label(UiLang::Vi),
+                        tpl.category.label(UiLang::En),
+                        tpl.category.label(active_lang),
+                        tpl.layout.label(UiLang::Vi),
+                        tpl.layout.label(active_lang),
+                    )
+                    .to_lowercase();
+                    if !hay.contains(&q) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect()
+    }
+
+    pub fn apply_template_to_slide(
+        &mut self,
+        tpl: &DesignTemplate,
+        slide_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        if let Some(slide) = self.project.slides.get_mut(slide_idx) {
+            tpl.apply_to_slide(slide);
+            self.selected_slide = slide_idx;
+            self.selected_overlay = None;
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn apply_template_to_all(
+        &mut self,
+        tpl: &DesignTemplate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        tpl.apply_to_all(&mut self.project);
+        self.selected_overlay = None;
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
+
+    pub fn save_current_slide_as_custom_template(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(slide) = self.project.slides.get(self.selected_slide).cloned() else {
+            return;
+        };
+        let raw_name = self.custom_template_name_input.read(cx).value().to_string();
+        let name = if raw_name.trim().is_empty() {
+            format!(
+                "{} #{}",
+                self.ui_lang.pick("Mẫu của tôi", "My Preset"),
+                self.custom_templates_all().len() + 1
+            )
+        } else {
+            raw_name.trim().to_string()
+        };
+        let tpl = DesignTemplate::from_slide(name.clone(), TemplateCategory::Custom, &slide);
+        self.record_undo();
+        self.project.custom_templates.insert(0, tpl.clone());
+        self.user_templates.insert(0, tpl);
+        let _ = save_user_templates(&self.user_templates);
+        self.syncing_inputs = true;
+        self.custom_template_name_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.syncing_inputs = false;
+        self.mark_dirty(cx);
+        window.push_notification(
+            Notification::success(format!(
+                "{}: {name}",
+                self.ui_lang
+                    .pick("Đã lưu mẫu tự thiết kế", "Saved custom template")
+            )),
+            cx,
+        );
+    }
+
+    pub fn duplicate_template_as_custom(
+        &mut self,
+        tpl: &DesignTemplate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        let mut custom = tpl.clone();
+        custom.id = shipapp_core::next_overlay_id("custom");
+        custom.is_custom = true;
+        custom.category = TemplateCategory::Custom;
+        custom.name_vi = format!("{} (Tùy biến)", tpl.name_vi);
+        custom.name_en = format!("{} (Custom)", tpl.name_en);
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide) {
+            custom.apply_to_slide(slide);
+        }
+        self.project.custom_templates.insert(0, custom.clone());
+        self.user_templates.insert(0, custom);
+        let _ = save_user_templates(&self.user_templates);
+        self.selected_overlay = self
+            .project
+            .slides
+            .get(self.selected_slide)
+            .and_then(|s| (!s.overlays.is_empty()).then_some(0));
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+        window.push_notification(
+            Notification::success(self.ui_lang.pick(
+                "Đã sao chép sang Mẫu tự thiết kế để tùy chỉnh",
+                "Duplicated to Custom Templates for editing",
+            )),
+            cx,
+        );
+    }
+
+    pub fn delete_custom_template(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.record_undo();
+        self.project.custom_templates.retain(|t| t.id != id);
+        self.user_templates.retain(|t| t.id != id);
+        let _ = save_user_templates(&self.user_templates);
+        self.mark_dirty(cx);
+    }
+
+    // -----------------------------------------------------------------------
+    // Overlay Layers & Slide Reordering
+    // -----------------------------------------------------------------------
+
+    pub fn add_overlay_at(
+        &mut self,
+        preset: OverlayPreset,
+        nx: f32,
+        ny: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        let lang = self.ui_lang;
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide) {
+            let accent = slide.background.accent_color();
+            let dark_bg = !slide.background.is_light_surface();
+            let ov = preset.to_overlay(nx, ny, accent, dark_bg, lang);
+            slide.overlays.push(ov);
+            self.selected_overlay = Some(slide.overlays.len() - 1);
+            self.screenshot_inspector_tab = ScreenshotInspectorTab::Layers;
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn select_overlay(
+        &mut self,
+        idx: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_overlay = idx;
+        if idx.is_some() {
+            self.screenshot_inspector_tab = ScreenshotInspectorTab::Layers;
+        }
+        self.sync_controls_from_model(window, cx);
+        cx.notify();
+    }
+
+    pub fn delete_overlay(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide)
+            && idx < slide.overlays.len()
+        {
+            slide.overlays.remove(idx);
+            self.selected_overlay = if slide.overlays.is_empty() {
+                None
+            } else {
+                Some(idx.min(slide.overlays.len() - 1))
+            };
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn duplicate_overlay(
+        &mut self,
+        idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.record_undo();
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide)
+            && let Some(orig) = slide.overlays.get(idx).cloned()
+        {
+            let mut copy = orig;
+            copy.id = shipapp_core::next_overlay_id("ov");
+            copy.x = (copy.x + 0.04).clamp(0.06, 0.94);
+            copy.y = (copy.y + 0.04).clamp(0.06, 0.94);
+            slide.overlays.push(copy);
+            self.selected_overlay = Some(slide.overlays.len() - 1);
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn move_overlay_z(
+        &mut self,
+        idx: usize,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self
+            .project
+            .slides
+            .get(self.selected_slide)
+            .map(|s| s.overlays.len())
+            .unwrap_or(0);
+        let target_idx = if forward && idx + 1 < len {
+            idx + 1
+        } else if !forward && idx > 0 && idx < len {
+            idx - 1
+        } else {
+            return;
+        };
+        self.record_undo();
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide) {
+            slide.overlays.swap(idx, target_idx);
+            self.selected_overlay = Some(target_idx);
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
+    }
+
+    pub fn pick_overlay_sticker_image(
+        &mut self,
+        ov_idx: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                self.ui_lang
+                    .pick("Chọn ảnh sticker PNG/JPG/WebP/SVG", "Select sticker image")
+                    .into(),
+            ),
+        });
+        let base_dir = self.project_dir();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let stored = make_relative_if_possible(&path, base_dir.as_deref());
+            let _ = this.update(cx, |view, cx| {
+                view.record_undo();
+                if let Some(OverlayContent::ImageSticker { path: p }) = view
+                    .project
+                    .slides
+                    .get_mut(view.selected_slide)
+                    .and_then(|s| s.overlays.get_mut(ov_idx))
+                    .map(|o| &mut o.content)
+                {
+                    *p = stored;
+                    view.mark_dirty(cx);
+                    view.schedule_render_all(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn reorder_slide(
+        &mut self,
+        from: usize,
+        to: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let len = self.project.slides.len();
+        if from == to || from >= len || to >= len {
+            return;
+        }
+        self.record_undo();
+        let moved = self.project.slides.remove(from);
+        self.project.slides.insert(to, moved);
+        self.selected_slide = to;
+        self.selected_overlay = None;
+        self.sync_controls_from_model(window, cx);
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
+
+    // -----------------------------------------------------------------------
+    // Interactive Canvas Drag-and-Drop Coordinates & Snapping
+    // -----------------------------------------------------------------------
+
+    pub fn normalized_drop_point(&self, window: &Window) -> (f32, f32) {
+        let Some(bounds) = self.canvas_bounds.get() else {
+            return (0.5, 0.5);
+        };
+        let bw: f32 = bounds.size.width.into();
+        let bh: f32 = bounds.size.height.into();
+        if bw <= 1.0 || bh <= 1.0 {
+            return (0.5, 0.5);
+        }
+        let mp = window.mouse_position();
+        let ox: f32 = bounds.origin.x.into();
+        let oy: f32 = bounds.origin.y.into();
+        let mx: f32 = mp.x.into();
+        let my: f32 = mp.y.into();
+        let nx = ((mx - ox) / bw).clamp(0.08, 0.92);
+        let ny = ((my - oy) / bh).clamp(0.06, 0.94);
+        (nx, ny)
+    }
+
+    pub fn handle_canvas_drag_move(
+        &mut self,
+        drag: &DraggedCanvasTarget,
+        ev: &DragMoveEvent<DraggedCanvasTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.canvas_bounds.get() else {
+            return;
+        };
+        let bw: f32 = bounds.size.width.into();
+        let bh: f32 = bounds.size.height.into();
+        if bw <= 1.0 || bh <= 1.0 {
+            return;
+        }
+        let ox: f32 = bounds.origin.x.into();
+        let oy: f32 = bounds.origin.y.into();
+        let mx: f32 = ev.event.position.x.into();
+        let my: f32 = ev.event.position.y.into();
+        let nx = ((mx - ox) / bw).clamp(0.05, 0.95);
+        let ny = ((my - oy) / bh).clamp(0.04, 0.96);
+
+        if self.active_drag_target != Some(drag.target) {
+            self.active_drag_target = Some(drag.target);
+            self.drag_undo_recorded = false;
+            self.drag_start_pointer = Some((nx, ny));
+        }
+        if !self.drag_undo_recorded {
+            self.record_undo();
+            self.drag_undo_recorded = true;
+        }
+        let (sx, sy) = self.drag_start_pointer.unwrap_or((nx, ny));
+        let dx = nx - sx;
+        let dy = ny - sy;
+
+        self.snap_guide_x = None;
+        self.snap_guide_y = None;
+
+        if let Some(slide) = self.project.slides.get_mut(self.selected_slide) {
+            match drag.target {
+                CanvasDragTarget::Overlay(ov_idx) => {
+                    if let Some(ov) = slide.overlays.get_mut(ov_idx) {
+                        let (snapped_x, gx) = snap_axis(nx);
+                        let (snapped_y, gy) = snap_axis(ny);
+                        ov.x = snapped_x;
+                        ov.y = snapped_y;
+                        self.snap_guide_x = gx;
+                        self.snap_guide_y = gy;
+                        self.selected_overlay = Some(ov_idx);
+                    }
+                }
+                CanvasDragTarget::Device => {
+                    let raw_ox = (drag.start_offset_x + dx).clamp(-0.24, 0.24);
+                    let raw_oy = (drag.start_offset_y + dy).clamp(-0.12, 0.16);
+                    if raw_ox.abs() <= 0.015 {
+                        slide.device_offset_x = 0.0;
+                        self.snap_guide_x = Some(0.5);
+                    } else {
+                        slide.device_offset_x = raw_ox;
+                    }
+                    slide.device_offset_y = raw_oy;
+                }
+                CanvasDragTarget::TextBlock => {
+                    let raw_ty = (drag.start_offset_y + dy).clamp(-0.08, 0.25);
+                    if raw_ty.abs() <= 0.012 {
+                        slide.text_offset_y = 0.0;
+                        self.snap_guide_y = Some(0.14);
+                    } else {
+                        slide.text_offset_y = raw_ty;
+                    }
+                }
+            }
+        }
+        self.dirty = true;
+        self.schedule_drag_preview_render(cx);
+        cx.notify();
+    }
+
+    pub fn schedule_drag_preview_render(&mut self, cx: &mut Context<Self>) {
+        self.drag_render_gen = self.drag_render_gen.wrapping_add(1);
+        let gen_id = self.drag_render_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(90))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.drag_render_gen == gen_id {
+                    view.schedule_render_all(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn finish_canvas_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_drag_target.is_some() {
+            self.active_drag_target = None;
+            self.drag_undo_recorded = false;
+            self.drag_start_pointer = None;
+            self.snap_guide_x = None;
+            self.snap_guide_y = None;
+            self.sync_controls_from_model(window, cx);
+            self.mark_dirty(cx);
+            self.schedule_render_all(cx);
+        }
     }
 
     pub fn render_canvas_image(
@@ -1626,7 +2443,8 @@ impl Render for ShipAppView {
                 this.stage_mode = match this.stage_mode {
                     StageMode::Editor => StageMode::StorefrontAppStore,
                     StageMode::StorefrontAppStore => StageMode::StorefrontGooglePlay,
-                    StageMode::StorefrontGooglePlay => StageMode::Editor,
+                    StageMode::StorefrontGooglePlay => StageMode::TemplateGallery,
+                    StageMode::TemplateGallery => StageMode::Editor,
                 };
                 this.schedule_render_all(cx);
                 cx.notify();
@@ -1635,8 +2453,10 @@ impl Render for ShipAppView {
                 this.toggle_theme(window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleLangAction, _, cx| {
-                this.ui_lang = this.ui_lang.toggle();
-                cx.notify();
+                this.set_ui_lang(this.ui_lang.next(), cx);
+            }))
+            .on_drop(cx.listener(|this, _: &DraggedCanvasTarget, window, cx| {
+                this.finish_canvas_drag(window, cx);
             }))
             .child(header::render_header(self, cx))
             .child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body))

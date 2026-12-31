@@ -1,15 +1,18 @@
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Anchor, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
 };
-use shipapp_core::{TextKey, UiLang, tr};
+use shipapp_core::{TextKey, UiLang, is_rtl_locale, tr};
 
 use crate::actions::{
     ExportAction, NewAction, OpenAction, RedoAction, SaveAction, UndoAction,
 };
 use crate::ui::helpers::{
-    accent_color_badge, action_chip, seg_item, toolbar_icon_btn, tooltip_builder, ui_icon,
+    accent_color_badge, accent_violet, accent_violet_soft, accent_violet_text, action_chip,
+    badge_tag, seg_item, toolbar_icon_btn, tooltip_builder, ui_icon,
 };
 use crate::ui::{ActiveTab, ShipAppView};
 
@@ -21,6 +24,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
     let warn_count = view.validation.warning_count();
     let can_undo = view.history.can_undo();
     let can_redo = view.history.can_redo();
+    let view_entity = cx.entity();
 
     let project_title = view
         .project_path
@@ -110,7 +114,294 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
         );
 
     let active_locale = view.project.active_locale.clone();
-    let locales_for_cycle: Vec<String> = view.project.locales.iter().map(|l| l.code.clone()).collect();
+    let project_locales_data: Vec<(String, String, usize, usize, bool)> = view
+        .project
+        .locales
+        .iter()
+        .map(|l| {
+            let (filled, total) = view.project.locale_headline_coverage(&l.code);
+            let rtl = is_rtl_locale(&l.code);
+            (l.code.clone(), l.name.clone(), filled, total, rtl)
+        })
+        .collect();
+    let fg_muted = t.muted_foreground;
+    let border_col = t.border;
+    let sec_bg = t.secondary;
+    let active_loc_for_pop = active_locale.clone();
+    let view_for_loc = view_entity.clone();
+    let view_for_lang = view_entity;
+
+    let locale_popover = Popover::new("content-locale-popover")
+        .anchor(Anchor::TopRight)
+        .trigger(
+            Button::new("btn-cycle-locale")
+                .outline()
+                .compact()
+                .small()
+                .tooltip(lang.pick("Đổi ngôn ngữ nội dung ảnh", "Cycle slide locale"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui_icon("icons/globe.svg", 12.0, fg_muted))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(active_locale.clone()),
+                        )
+                        .child(ui_icon("icons/chevron-down.svg", 11.0, fg_muted)),
+                ),
+        )
+        .content(move |pop_state, _, cx| {
+            let pop_weak = cx.weak_entity();
+            let items = project_locales_data.iter().map(|(code, name, filled, total, rtl)| {
+                let is_cur = *code == active_loc_for_pop;
+                let code_sel = code.clone();
+                let view_sel = view_for_loc.clone();
+                let pop_sel = pop_weak.clone();
+                let full = *filled == *total && *total > 0;
+
+                div()
+                    .id(format!("pop-loc-{code}"))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_2p5()
+                    .py_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if is_cur {
+                        accent_violet()
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .bg(if is_cur {
+                        accent_violet_soft(dark)
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(sec_bg.opacity(0.6)))
+                    .on_click(move |_, window, cx| {
+                        view_sel.update(cx, |this, cx| {
+                            this.switch_locale(code_sel.clone(), window, cx);
+                        });
+                        let _ = pop_sel.update(cx, |st, cx| st.dismiss(window, cx));
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if is_cur {
+                                                FontWeight::BOLD
+                                            } else {
+                                                FontWeight::MEDIUM
+                                            })
+                                            .child(name.clone()),
+                                    )
+                                    .when(*rtl, |d| {
+                                        d.child(badge_tag(
+                                            "RTL",
+                                            rgba(0xf59e0b2e).into(),
+                                            rgb(0xfbbf24).into(),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(fg_muted)
+                                    .child(code.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(badge_tag(
+                                format!("{filled}/{total}"),
+                                if full {
+                                    rgba(0x10b98124).into()
+                                } else {
+                                    rgba(0xf59e0b24).into()
+                                },
+                                if full {
+                                    rgb(0x34d399).into()
+                                } else {
+                                    rgb(0xfbbf24).into()
+                                },
+                            ))
+                            .when(is_cur, |d| {
+                                d.child(ui_icon("icons/check.svg", 12.0, accent_violet_text(dark)))
+                            }),
+                    )
+            });
+
+            let view_mgr = view_for_loc.clone();
+            let pop_mgr = pop_weak.clone();
+            let _ = pop_state;
+
+            div()
+                .w(px(268.0))
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(fg_muted)
+                        .px_1()
+                        .child(lang.pick("Ngôn ngữ nội dung ảnh", "Slide Locale")),
+                )
+                .child(div().flex().flex_col().gap_1().children(items))
+                .child(div().h(px(1.0)).w_full().bg(border_col).my_0p5())
+                .child(
+                    div()
+                        .id("pop-manage-locales")
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_1p5()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_md()
+                        .bg(accent_violet_soft(dark))
+                        .text_color(accent_violet_text(dark))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(|s| s.opacity(0.85))
+                        .on_click(move |_, window, cx| {
+                            view_mgr.update(cx, |this, cx| {
+                                this.active_tab = ActiveTab::Export;
+                                this.refresh_validation(cx);
+                                cx.notify();
+                            });
+                            let _ = pop_mgr.update(cx, |st, cx| st.dismiss(window, cx));
+                        })
+                        .child(ui_icon("icons/globe.svg", 12.0, accent_violet_text(dark)))
+                        .child(lang.pick(
+                            "Quản lý 25+ ngôn ngữ Store…",
+                            "Manage 25+ Store Locales…",
+                        )),
+                )
+        });
+
+    let ui_lang_popover = Popover::new("ui-lang-popover")
+        .anchor(Anchor::TopRight)
+        .trigger(
+            Button::new("btn-lang")
+                .outline()
+                .compact()
+                .small()
+                .tooltip(lang.pick("Đổi ngôn ngữ giao diện", "Switch UI language"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(ui_icon("icons/languages.svg", 12.0, fg_muted))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::BOLD)
+                                .child(lang.short_badge()),
+                        )
+                        .child(ui_icon("icons/chevron-down.svg", 10.0, fg_muted)),
+                ),
+        )
+        .content(move |_, _, cx| {
+            let pop_weak = cx.weak_entity();
+            let lang_items = UiLang::ALL.iter().map(|&opt| {
+                let is_cur = opt == lang;
+                let view_sel = view_for_lang.clone();
+                let pop_sel = pop_weak.clone();
+
+                div()
+                    .id(format!("pop-ui-lang-{}", opt.code()))
+                    .w(px(138.0))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .px_2()
+                    .py_1p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(if is_cur {
+                        accent_violet()
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .bg(if is_cur {
+                        accent_violet_soft(dark)
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(sec_bg.opacity(0.6)))
+                    .on_click(move |_, window, cx| {
+                        view_sel.update(cx, |this, cx| {
+                            this.set_ui_lang(opt, cx);
+                        });
+                        let _ = pop_sel.update(cx, |st, cx| st.dismiss(window, cx));
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if is_cur {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .truncate()
+                                    .child(opt.native_name()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(fg_muted)
+                                    .child(opt.short_badge()),
+                            ),
+                    )
+                    .when(is_cur, |d| {
+                        d.child(ui_icon("icons/check.svg", 12.0, accent_violet_text(dark)))
+                    })
+            });
+
+            div()
+                .w(px(292.0))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(fg_muted)
+                        .px_1()
+                        .child(lang.pick("Ngôn ngữ giao diện", "UI Language")),
+                )
+                .child(div().flex().flex_wrap().gap_1p5().children(lang_items))
+        });
 
     div()
         .h(px(52.0))
@@ -120,7 +411,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
         .flex()
         .items_center()
         .justify_between()
-        .gap_3()
+        .gap_2()
         .border_b_1()
         .border_color(t.border)
         .bg(t.secondary.opacity(if dark { 0.24 } else { 0.42 }))
@@ -129,7 +420,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
             div()
                 .flex()
                 .items_center()
-                .gap_2p5()
+                .gap_2()
                 .child(accent_color_badge())
                 .child(
                     div()
@@ -164,12 +455,12 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                             div()
                                 .text_size(px(10.0))
                                 .text_color(t.muted_foreground)
-                                .max_w(px(140.0))
+                                .max_w(px(130.0))
                                 .truncate()
                                 .child(project_title),
                         ),
                 )
-                .child(div().w(px(1.0)).h(px(20.0)).bg(t.border).mx_1())
+                .child(div().w(px(1.0)).h(px(20.0)).bg(t.border).mx_0p5())
                 .child(
                     div()
                         .flex()
@@ -213,52 +504,13 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
         )
         // Center: Segmented Studio Nav
         .child(nav)
-        // Right: Locale cycle, File icons, Lang, Theme, Primary Export
+        // Right: Locale popover, File icons, 12-Language UI popover, Theme, Export
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1p5()
-                .child(
-                    div()
-                        .id("btn-cycle-locale")
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.secondary.opacity(0.45))
-                        .hover(|s| s.bg(t.secondary))
-                        .tooltip(tooltip_builder(
-                            lang.pick("Đổi ngôn ngữ nội dung ảnh", "Cycle slide locale"),
-                            None,
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if locales_for_cycle.len() > 1
-                                && let Some(pos) = locales_for_cycle
-                                    .iter()
-                                    .position(|c| c == &this.project.active_locale)
-                            {
-                                let next = locales_for_cycle[(pos + 1) % locales_for_cycle.len()]
-                                    .clone();
-                                this.switch_locale(next, window, cx);
-                            } else {
-                                this.active_tab = ActiveTab::Export;
-                                cx.notify();
-                            }
-                        }))
-                        .child(ui_icon("icons/globe.svg", 12.0, t.muted_foreground))
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(active_locale),
-                        ),
-                )
+                .child(locale_popover)
                 .child(div().w(px(1.0)).h(px(20.0)).bg(t.border).mx_0p5())
                 .child(
                     toolbar_icon_btn(
@@ -305,35 +557,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                         this.action_save_project(window, cx);
                     })),
                 )
-                .child(
-                    div()
-                        .id("btn-lang")
-                        .cursor_pointer()
-                        .h(px(28.0))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(t.secondary.opacity(0.45))
-                        .hover(|s| s.bg(t.secondary))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::BOLD)
-                        .tooltip(tooltip_builder(
-                            lang.pick("Đổi ngôn ngữ giao diện VI / EN", "Switch UI language"),
-                            None,
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.ui_lang = this.ui_lang.toggle();
-                            cx.notify();
-                        }))
-                        .child(match lang {
-                            UiLang::Vi => "VI",
-                            UiLang::En => "EN",
-                        }),
-                )
+                .child(ui_lang_popover)
                 .child(
                     toolbar_icon_btn(
                         "btn-theme",

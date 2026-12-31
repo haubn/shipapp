@@ -9,8 +9,10 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use shipapp_core::{
-    DeviceTarget, ExportLayout, OutputFormat, PRESET_LOCALES, TextKey, ValidationSeverity,
-    estimate_export_count, tr,
+    DeviceTarget, ExportLayout, LOCALE_PACK_EAST_ASIA, LOCALE_PACK_EUROPE,
+    LOCALE_PACK_GLOBAL_TOP5, LOCALE_PACK_SEA, OutputFormat, POPULAR_STORE_LOCALES, TextKey,
+    ValidationSeverity, apple_fastlane_locale, estimate_export_count, find_store_locale,
+    is_rtl_locale, play_fastlane_locale, tr,
 };
 
 use crate::ui::helpers::{
@@ -273,10 +275,14 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
         let code = entry.code.clone();
         let code_del = code.clone();
         let code_sw = code.clone();
+        let code_fill = code.clone();
         let is_cur = code == view.project.active_locale;
         let can_del = view.project.locales.len() > 1;
         let (filled, total) = view.project.locale_headline_coverage(&code);
         let full = filled == total && total > 0;
+        let rtl = is_rtl_locale(&code);
+        let apple_code = apple_fastlane_locale(&code);
+        let play_code = play_fastlane_locale(&code);
 
         div()
             .flex()
@@ -301,6 +307,7 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     .id(format!("exp-loc-{code}"))
                     .cursor_pointer()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -310,18 +317,61 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     .child(ui_icon("icons/globe.svg", 13.0, t.muted_foreground))
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} ({code})", entry.name)),
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(format!("{} ({code})", entry.name)),
+                                    )
+                                    .when(rtl, |d| {
+                                        d.child(badge_tag(
+                                            "RTL",
+                                            rgba(0xf59e0b2e).into(),
+                                            rgb(0xfbbf24).into(),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.0))
+                                    .text_color(t.muted_foreground)
+                                    .child(format!("iOS: {apple_code} • Play: {play_code}")),
+                            ),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_1()
+                    .when(!full, |d| {
+                        d.child(
+                            icon_btn(
+                                format!("fill-loc-{code}"),
+                                "icons/wand-sparkles.svg",
+                                false,
+                                cx,
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.record_undo();
+                                this.project.fill_starter_copy_for_locale(&code_fill);
+                                this.sync_controls_from_model(window, cx);
+                                this.mark_dirty(cx);
+                                this.schedule_render_all(cx);
+                            })),
+                        )
+                    })
                     .child(badge_tag(
-                        format!("{filled}/{total} slides"),
+                        format!("{filled}/{total}"),
                         if full {
                             rgba(0x10b98128).into()
                         } else {
@@ -350,18 +400,39 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
             )
     });
 
-    let preset_add_chips = PRESET_LOCALES
+    let pack_defs: &[(&str, &str, &[&str])] = &[
+        ("pack-top5", lang.pick("Top 5 toàn cầu", "Global Top 5"), LOCALE_PACK_GLOBAL_TOP5),
+        ("pack-sea", lang.pick("Đông Nam Á", "Southeast Asia"), LOCALE_PACK_SEA),
+        ("pack-eu", lang.pick("Châu Âu", "Europe"), LOCALE_PACK_EUROPE),
+        ("pack-ea", lang.pick("Đông Á", "East Asia"), LOCALE_PACK_EAST_ASIA),
+    ];
+    let pack_chips: Vec<_> = pack_defs
         .iter()
-        .filter(|(c, _)| !view.project.locales.iter().any(|l| l.code == *c))
-        .map(|&(code, name)| {
-            pill_chip(format!("add-loc-{code}"), format!("+ {code}"), false, dark, cx).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    this.record_undo();
-                    this.project.ensure_locale(code, name);
-                    this.mark_dirty(cx);
-                    cx.notify();
-                }),
-            )
+        .map(|&(id, label, codes)| {
+            action_chip(id, "icons/plus.svg", label, false, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.add_locale_pack(codes, window, cx);
+                },
+            ))
+        })
+        .collect();
+
+    let preset_add_chips = POPULAR_STORE_LOCALES
+        .iter()
+        .filter(|spec| !view.project.locales.iter().any(|l| l.code == spec.code))
+        .map(|spec| {
+            let code = spec.code;
+            let name = spec.native_name;
+            let label = if spec.rtl {
+                format!("+ {name} ({code} • RTL)")
+            } else {
+                format!("+ {name} ({code})")
+            };
+            pill_chip(format!("add-loc-{code}"), label, false, dark, cx).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.add_locale_with_starter(code, name, false, window, cx);
+                },
+            ))
         });
 
     let filter = view.validation_filter;
@@ -515,7 +586,24 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                         .child(
                                             div().flex().flex_col().gap_1p5().children(locale_rows),
                                         )
-                                        .child(field_label(lang.pick("Thêm nhanh", "Quick add"), cx))
+                                        .child(field_label(
+                                            lang.pick(
+                                                "Gói ngôn ngữ phổ biến (thêm 1 chạm)",
+                                                "Popular Language Packs",
+                                            ),
+                                            cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1p5()
+                                                .children(pack_chips),
+                                        )
+                                        .child(field_label(
+                                            lang.pick("Thêm nhanh (25 ngôn ngữ Store)", "Quick add"),
+                                            cx,
+                                        ))
                                         .child(
                                             div()
                                                 .flex()
@@ -550,16 +638,30 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                                                 .to_string();
                                                             let code = raw.trim();
                                                             if !code.is_empty() {
-                                                                this.record_undo();
-                                                                this.project
-                                                                    .ensure_locale(code, code);
+                                                                let (canonical, name) =
+                                                                    if let Some(spec) =
+                                                                        find_store_locale(code)
+                                                                    {
+                                                                        (
+                                                                            spec.code,
+                                                                            spec.native_name,
+                                                                        )
+                                                                    } else {
+                                                                        (code, code)
+                                                                    };
+                                                                this.add_locale_with_starter(
+                                                                    canonical,
+                                                                    name,
+                                                                    false,
+                                                                    window,
+                                                                    cx,
+                                                                );
                                                                 this.new_locale_input.update(
                                                                     cx,
                                                                     |s, cx| {
                                                                         s.set_value("", window, cx)
                                                                     },
                                                                 );
-                                                                this.mark_dirty(cx);
                                                             }
                                                         },
                                                     )),

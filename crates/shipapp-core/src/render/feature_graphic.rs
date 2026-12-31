@@ -8,9 +8,11 @@ use crate::project_io::resolve_asset_path;
 use crate::render::canvas::{load_source_image, paint_background};
 use crate::render::device::{DeviceRenderParams, draw_device_mockup};
 use crate::render::icon::IconMask;
-use crate::render::text::{TextDrawParams, draw_badge_pill, draw_text, measure_text_height};
+use crate::render::text::{
+    TextDrawParams, draw_badge_pill, draw_text, measure_text_height, resolve_locale_font,
+};
 use crate::render::{RenderEngine, scale_dimensions};
-use crate::specs::{DeviceKind, GOOGLE_PLAY_FEATURE_GRAPHIC};
+use crate::specs::{DeviceKind, GOOGLE_PLAY_FEATURE_GRAPHIC, is_rtl_locale};
 
 impl RenderEngine {
     /// Renders Google Play Feature Graphic (1024×500).
@@ -37,6 +39,7 @@ impl RenderEngine {
         let dark_bg = !fg.background.is_light_surface();
         let accent = fg.background.accent_color();
         let copy = project.resolve_banner_text(locale);
+        let rtl = is_rtl_locale(locale);
 
         let icon_pm = if fg.show_icon {
             let icon_px = (h * 0.24).round().max(32.0) as u32;
@@ -54,11 +57,13 @@ impl RenderEngine {
             .or_else(|| project.resolve_slide_screenshot(0, locale, project_dir))
             .and_then(|p| load_source_image(&mut self.image_cache, &p, canvas_w).ok());
 
-        let font = project
+        let base_font = project
             .slides
             .first()
             .map(|s| s.font_family.as_str())
-            .unwrap_or("DejaVu Sans");
+            .unwrap_or("Sans-Serif");
+        let resolved_font = resolve_locale_font(&self.font_system, base_font, locale);
+        let font = resolved_font.as_str();
 
         let pad_x = w * 0.068;
         let show_phone = fg.show_phone_preview && fg.layout != BannerLayout::CenteredMinimal;
@@ -95,11 +100,13 @@ impl RenderEngine {
             BannerLayout::CenteredMinimal => (w * 0.12, w * 0.76, Align::Center),
             BannerLayout::PhoneLeftTextRight => {
                 let x = if show_phone { w * 0.41 } else { pad_x };
-                (x, w - x - pad_x, Align::Left)
+                let a = if rtl { Align::Right } else { Align::Left };
+                (x, w - x - pad_x, a)
             }
             BannerLayout::IconLeftPhoneRight => {
                 let tw = if show_phone { w * 0.57 } else { w - pad_x * 2.0 };
-                (pad_x, tw, Align::Left)
+                let a = if rtl { Align::Right } else { Align::Left };
+                (pad_x, tw, a)
             }
         };
 
@@ -141,7 +148,7 @@ impl RenderEngine {
         let gap_icon = if icon_pm.is_some() { h * 0.04 } else { 0.0 };
         let gap_bh = if badge_h > 0.0 && head_h > 0.0 { h * 0.032 } else { 0.0 };
         let gap_ht = if head_h > 0.0 && tag_h > 0.0 { h * 0.025 } else { 0.0 };
-        let top_row_h = if align == Align::Left && icon_pm.is_some() {
+        let top_row_h = if align != Align::Center && icon_pm.is_some() {
             icon_h.max(badge_h)
         } else {
             icon_h + gap_icon + badge_h

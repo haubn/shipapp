@@ -243,3 +243,97 @@ fn build_attrs<'a>(family: &'a str, bold: bool) -> Attrs<'a> {
     base.family(fam)
         .weight(if bold { Weight::BOLD } else { Weight::NORMAL })
 }
+
+/// Resolves a font family suited for the requested locale and script.
+/// When the user selects `"Sans-Serif"` / `"Auto"` (or leaves `"DejaVu Sans"`
+/// active on non-Latin locales such as CJK, Thai, or Hindi), this scans the
+/// loaded `fontdb` to pick a crisp native system font for that script.
+pub fn resolve_locale_font(font_system: &FontSystem, requested: &str, locale: &str) -> String {
+    let trimmed = requested.trim();
+    let is_auto = trimmed.is_empty()
+        || trimmed.eq_ignore_ascii_case("sans-serif")
+        || trimmed.eq_ignore_ascii_case("auto");
+    let lower_loc = locale.trim().to_ascii_lowercase().replace('_', "-");
+    let needs_non_latin = lower_loc.starts_with("ja")
+        || lower_loc.starts_with("ko")
+        || lower_loc.starts_with("zh")
+        || lower_loc.starts_with("th")
+        || lower_loc.starts_with("ar")
+        || lower_loc.starts_with("he")
+        || lower_loc.starts_with("hi");
+
+    if !is_auto && !(needs_non_latin && trimmed.eq_ignore_ascii_case("dejavu sans")) {
+        return trimmed.to_string();
+    }
+
+    let candidates: &[&str] = if lower_loc.starts_with("ja") {
+        &[
+            "Noto Sans CJK JP",
+            "Hiragino Sans",
+            "Yu Gothic",
+            "Meiryo",
+            "IPAPGothic",
+            "WenQuanYi Zen Hei",
+        ]
+    } else if lower_loc.starts_with("ko") {
+        &[
+            "Noto Sans CJK KR",
+            "Apple SD Gothic Neo",
+            "Malgun Gothic",
+            "NanumGothic",
+            "UnDotum",
+        ]
+    } else if lower_loc.starts_with("zh-hant")
+        || lower_loc.starts_with("zh-tw")
+        || lower_loc.starts_with("zh-hk")
+    {
+        &[
+            "Noto Sans CJK TC",
+            "PingFang TC",
+            "Microsoft JhengHei",
+            "Noto Sans CJK HK",
+            "WenQuanYi Zen Hei",
+        ]
+    } else if lower_loc.starts_with("zh") {
+        &[
+            "Noto Sans CJK SC",
+            "PingFang SC",
+            "Microsoft YaHei",
+            "WenQuanYi Zen Hei",
+            "Noto Sans CJK JP",
+        ]
+    } else if lower_loc.starts_with("th") {
+        &["Noto Sans Thai", "Thonburi", "Tahoma", "Loma", "FreeSans"]
+    } else if lower_loc.starts_with("ar") || lower_loc.starts_with("he") {
+        &[
+            "Noto Sans Arabic",
+            "Geeza Pro",
+            "Segoe UI",
+            "DejaVu Sans",
+            "FreeSans",
+        ]
+    } else if lower_loc.starts_with("hi") {
+        &[
+            "Noto Sans Devanagari",
+            "Kohinoor Devanagari",
+            "Nirmala UI",
+            "Lohit Devanagari",
+            "FreeSans",
+        ]
+    } else {
+        &["DejaVu Sans", "Liberation Sans", "Noto Sans"]
+    };
+
+    let db = font_system.db();
+    for cand in candidates {
+        if db.faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(cand))
+        }) {
+            return (*cand).to_string();
+        }
+    }
+
+    "Sans-Serif".to_string()
+}

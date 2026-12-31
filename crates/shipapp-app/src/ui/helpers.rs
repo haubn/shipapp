@@ -6,7 +6,7 @@ use gpui_kit::{
     IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Svg, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
 };
-use shipapp_core::{BannerLayout, HexColor, SlideLayout};
+use shipapp_core::{BannerLayout, DesignTemplate, HexColor, SlideLayout, UiLang};
 
 // ---------------------------------------------------------------------------
 // Color conversions & curated studio palette
@@ -658,6 +658,72 @@ pub fn visual_slide_layout_card(
             .size_full()
             .child(bars)
             .child(div().pl(px(6.0)).child(phone(22.0))),
+        SlideLayout::SplitLeft => div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .justify_between()
+            .pt(px(5.0))
+            .px(px(3.0))
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(div().w(px(18.0)).h(px(3.0)).rounded_full().bg(line_col))
+                    .child(
+                        div()
+                            .w(px(12.0))
+                            .h(px(2.0))
+                            .rounded_full()
+                            .bg(line_col.opacity(0.6)),
+                    ),
+            )
+            .child(div().self_end().child(phone(21.0))),
+        SlideLayout::SplitRight => div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .justify_between()
+            .pt(px(5.0))
+            .px(px(3.0))
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap(px(2.0))
+                    .child(div().w(px(18.0)).h(px(3.0)).rounded_full().bg(line_col))
+                    .child(
+                        div()
+                            .w(px(12.0))
+                            .h(px(2.0))
+                            .rounded_full()
+                            .bg(line_col.opacity(0.6)),
+                    ),
+            )
+            .child(div().self_start().child(phone(21.0))),
+        SlideLayout::HeroPeek => div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .pt(px(5.0))
+            .size_full()
+            .child(bars)
+            .child(
+                div()
+                    .w(px(24.0))
+                    .h(px(22.0))
+                    .rounded_t(px(5.0))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(phone_border)
+                    .bg(phone_bg),
+            ),
     };
 
     div()
@@ -827,6 +893,256 @@ pub fn visual_banner_layout_card(
                 .truncate()
                 .child(label),
         )
+}
+
+pub fn template_mini_preview(
+    tpl: &DesignTemplate,
+    height_px: f32,
+    lang: UiLang,
+    cx: &App,
+) -> Div {
+    let t = cx.theme();
+    let is_light = tpl.is_light();
+    let compact = height_px < 80.0;
+    let headline_col = hex_to_hsla(tpl.headline_color);
+    let accent_col = hex_to_hsla(tpl.accent);
+    let phone_bg: Hsla = if is_light {
+        rgb(0x1e293b).into()
+    } else {
+        rgba(0x0b0f1dcc).into()
+    };
+    let phone_border: Hsla = if is_light {
+        rgba(0x0f172a55).into()
+    } else {
+        rgba(0xffffff44).into()
+    };
+    let w_bar = if compact { 32.0 } else { 58.0 };
+    let h_bar = if compact { 3.0 } else { 5.0 };
+    let phone_w = if compact { 24.0 } else { 44.0 };
+    let phone_h = if compact { 30.0 } else { 60.0 };
+
+    let mini_text = |align_left: bool, align_right: bool| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(if compact { 2.0 } else { 3.5 }))
+            .when(!align_left && !align_right, |d| d.items_center())
+            .when(align_left, |d| d.items_start())
+            .when(align_right, |d| d.items_end())
+            .child(
+                div()
+                    .w(px(w_bar * 0.48))
+                    .h(px(if compact { 3.0 } else { 6.0 }))
+                    .rounded_full()
+                    .bg(accent_col.opacity(0.85)),
+            )
+            .child(
+                div()
+                    .w(px(w_bar))
+                    .h(px(h_bar))
+                    .rounded_full()
+                    .bg(headline_col.opacity(0.95)),
+            )
+            .child(
+                div()
+                    .w(px(w_bar * 0.72))
+                    .h(px(h_bar * 0.65))
+                    .rounded_full()
+                    .bg(headline_col.opacity(0.55)),
+            )
+    };
+
+    let mini_phone = |h_mult: f32| {
+        div()
+            .w(px(phone_w))
+            .h(px(phone_h * h_mult))
+            .rounded(px(if compact { 4.0 } else { 7.0 }))
+            .border_1()
+            .border_color(phone_border)
+            .bg(phone_bg)
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(if compact { 2.5 } else { 4.0 }))
+            .gap(px(if compact { 2.0 } else { 3.5 }))
+            .child(
+                div()
+                    .w(px(phone_w * 0.34))
+                    .h(px(if compact { 2.0 } else { 3.5 }))
+                    .rounded_full()
+                    .bg(rgba(0x00000099)),
+            )
+            .child(
+                div()
+                    .w(px(phone_w * 0.74))
+                    .h(px(if compact { 6.0 } else { 14.0 }))
+                    .rounded(px(2.0))
+                    .bg(accent_col.opacity(0.45)),
+            )
+    };
+
+    let body = match tpl.layout {
+        SlideLayout::TextBottom => div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .py(px(if compact { 4.0 } else { 8.0 }))
+            .child(mini_phone(0.88))
+            .child(mini_text(false, false)),
+        SlideLayout::DeviceOnly => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mini_phone(1.15)),
+        SlideLayout::SplitLeft => div()
+            .size_full()
+            .px(px(if compact { 6.0 } else { 12.0 }))
+            .pt(px(if compact { 5.0 } else { 10.0 }))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(mini_text(true, false))
+            .child(div().self_end().child(mini_phone(0.86))),
+        SlideLayout::SplitRight => div()
+            .size_full()
+            .px(px(if compact { 6.0 } else { 12.0 }))
+            .pt(px(if compact { 5.0 } else { 10.0 }))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(mini_text(false, true))
+            .child(div().self_start().child(mini_phone(0.86))),
+        SlideLayout::HeroPeek => div()
+            .size_full()
+            .pt(px(if compact { 5.0 } else { 10.0 }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .child(mini_text(false, false))
+            .child(
+                div()
+                    .w(px(phone_w * 1.18))
+                    .h(px(phone_h * 0.90))
+                    .rounded_t(px(if compact { 5.0 } else { 9.0 }))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(phone_border)
+                    .bg(phone_bg)
+                    .flex()
+                    .justify_center()
+                    .pt(px(if compact { 3.0 } else { 5.0 }))
+                    .child(
+                        div()
+                            .w(px(phone_w * 0.40))
+                            .h(px(if compact { 2.5 } else { 4.0 }))
+                            .rounded_full()
+                            .bg(rgba(0x00000099)),
+                    ),
+            ),
+        SlideLayout::TiltedLeft => div()
+            .size_full()
+            .pt(px(if compact { 5.0 } else { 9.0 }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .child(mini_text(false, false))
+            .child(div().pr(px(if compact { 10.0 } else { 18.0 })).child(mini_phone(0.88))),
+        SlideLayout::TiltedRight => div()
+            .size_full()
+            .pt(px(if compact { 5.0 } else { 9.0 }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .child(mini_text(false, false))
+            .child(div().pl(px(if compact { 10.0 } else { 18.0 })).child(mini_phone(0.88))),
+        SlideLayout::TextTop => div()
+            .size_full()
+            .pt(px(if compact { 5.0 } else { 9.0 }))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .child(mini_text(false, false))
+            .child(mini_phone(0.88)),
+    };
+
+    let overlay_count = tpl.overlays.len();
+    div()
+        .relative()
+        .w_full()
+        .h(px(height_px))
+        .rounded_lg()
+        .overflow_hidden()
+        .border_1()
+        .border_color(t.border)
+        .bg(rgb(tpl.swatch_start.to_u32()))
+        // Secondary color band + accent stripe for rich swatch clarity
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(height_px * 0.48))
+                .bg(hex_to_hsla(tpl.swatch_end).opacity(0.68)),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(if compact { 4.0 } else { 6.0 }))
+                .bg(accent_col),
+        )
+        .child(div().relative().size_full().child(body))
+        .when(overlay_count > 0 && !compact, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_1()
+                    .left_1()
+                    .px_1p5()
+                    .py(px(1.0))
+                    .rounded_sm()
+                    .bg(rgba(0x00000088))
+                    .text_color(rgb(0xfef3c7))
+                    .text_size(px(9.0))
+                    .font_weight(FontWeight::BOLD)
+                    .child(format!("+{overlay_count} {}", lang.pick("lớp", "ov"))),
+            )
+        })
+        .when(!compact, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_1()
+                    .right_2()
+                    .px_1()
+                    .py(px(1.0))
+                    .rounded_sm()
+                    .bg(if is_light {
+                        rgba(0x0f172a28)
+                    } else {
+                        rgba(0xffffff28)
+                    })
+                    .text_color(if is_light {
+                        rgb(0x0f172a)
+                    } else {
+                        rgb(0xffffff)
+                    })
+                    .text_size(px(8.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if is_light { "L" } else { "D" }),
+            )
+        })
 }
 
 #[cfg(test)]

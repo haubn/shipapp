@@ -1,10 +1,14 @@
 use image::{ColorType, ImageReader, Rgba, RgbaImage};
 use shipapp_core::{
-    APP_STORE_ICON_SIZE, DeviceTarget, ExportLayout, GOOGLE_PLAY_FEATURE_GRAPHIC,
-    GOOGLE_PLAY_ICON_MAX_BYTES, GOOGLE_PLAY_ICON_SIZE, OutputFormat, RenderEngine, ShipProject,
-    TemplateId, ValidationSeverity, built_in_templates, export_project, load_project, save_project,
-    validate_project,
+    APP_STORE_ICON_SIZE, BackgroundStyle, DecorationStyle, DesignOverlay, DesignTemplate,
+    DeviceTarget, ExportLayout, GOOGLE_PLAY_FEATURE_GRAPHIC, GOOGLE_PLAY_ICON_MAX_BYTES,
+    GOOGLE_PLAY_ICON_SIZE, HexColor, OutputFormat, OverlayContent, POPULAR_STORE_LOCALES,
+    RenderEngine, ShapeKind, ShipProject, SlideLayout, TemplateCategory, TextKey, UiLang,
+    ValidationSeverity, apple_fastlane_locale, built_in_templates, export_project, is_rtl_locale,
+    load_project, play_fastlane_locale, save_project, starter_banner_text, starter_slide_text,
+    template_ids, tr, validate_project,
 };
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::PathBuf;
 use zip::ZipArchive;
@@ -20,6 +24,25 @@ fn temp_test_dir(name: &str) -> PathBuf {
     ));
     fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+fn rel_luminance(col: HexColor) -> f32 {
+    let ch = |v: u8| -> f32 {
+        let s = v as f32 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(col.r) + 0.7152 * ch(col.g) + 0.0722 * ch(col.b)
+}
+
+fn contrast_ratio(a: HexColor, b: HexColor) -> f32 {
+    let la = rel_luminance(a);
+    let lb = rel_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 #[test]
@@ -39,6 +62,174 @@ fn spec_dimensions_match_2026_store_rules() {
 }
 
 #[test]
+fn built_in_templates_has_100_distinct_entries_and_readable_contrast() {
+    let templates = built_in_templates();
+    assert_eq!(templates.len(), 100, "Must provide exactly 100 built-in templates");
+
+    let mut ids = HashSet::new();
+    let mut vi_names = HashSet::new();
+    let mut en_names = HashSet::new();
+    let mut per_cat: HashMap<TemplateCategory, usize> = HashMap::new();
+
+    for tpl in &templates {
+        assert!(ids.insert(tpl.id.as_str()), "Duplicate template id: {}", tpl.id);
+        assert!(
+            vi_names.insert(tpl.name_vi.as_str()),
+            "Duplicate VI name: {}",
+            tpl.name_vi
+        );
+        assert!(
+            en_names.insert(tpl.name_en.as_str()),
+            "Duplicate EN name: {}",
+            tpl.name_en
+        );
+        *per_cat.entry(tpl.category).or_default() += 1;
+
+        let primary_bg = match &tpl.background {
+            BackgroundStyle::Solid { color } => *color,
+            BackgroundStyle::LinearGradient { start, .. } => *start,
+            BackgroundStyle::MeshGlow { base, .. } => *base,
+        };
+        let ratio = contrast_ratio(tpl.headline_color, primary_bg);
+        assert!(
+            ratio >= 4.0,
+            "Template {} has low headline contrast ratio: {:.2}",
+            tpl.id,
+            ratio
+        );
+    }
+
+    for &cat in TemplateCategory::BUILT_IN {
+        assert_eq!(
+            per_cat.get(&cat).copied().unwrap_or(0),
+            10,
+            "Category {cat:?} should have 10 templates"
+        );
+    }
+
+    // Confirm all 8 layouts & 8 decorations are used across the catalog
+    assert!(SlideLayout::ALL.iter().all(|&l| templates.iter().any(|t| t.layout == l)));
+    assert!(DecorationStyle::ALL.iter().all(|&d| templates.iter().any(|t| t.decoration == d)));
+}
+
+#[test]
+fn custom_template_overlays_and_decorations_roundtrip_and_render() {
+    let dir = temp_test_dir("custom_tpl");
+    let proj_path = dir.join("custom.shipapp.json");
+    let mut project = ShipProject::demo_project();
+
+    let s0 = &mut project.slides[0];
+    s0.layout = SlideLayout::SplitLeft;
+    s0.decoration = DecorationStyle::BottomWave;
+    s0.device_offset_x = 0.05;
+    s0.device_offset_y = -0.02;
+    s0.text_offset_y = 0.03;
+    s0.overlays = vec![
+        DesignOverlay {
+            id: "ov_pill".into(),
+            content: OverlayContent::BadgePill { text: "4.9 ★".into() },
+            x: 0.72,
+            y: 0.80,
+            width: 0.36,
+            height: 0.06,
+            rotation_deg: -3.0,
+            opacity: 0.95,
+            bg_color: HexColor::rgb(124, 58, 237),
+            text_color: HexColor::WHITE,
+            font_scale: 1.0,
+            visible: true,
+        },
+        DesignOverlay {
+            id: "ov_metric".into(),
+            content: OverlayContent::MetricCard {
+                value: "+18%".into(),
+                label: "Tốc độ".into(),
+            },
+            x: 0.28,
+            y: 0.78,
+            width: 0.40,
+            height: 0.11,
+            rotation_deg: 2.0,
+            opacity: 1.0,
+            bg_color: HexColor::rgb(15, 23, 42),
+            text_color: HexColor::WHITE,
+            font_scale: 1.0,
+            visible: true,
+        },
+        DesignOverlay {
+            id: "ov_star".into(),
+            content: OverlayContent::Shape {
+                shape: ShapeKind::StarBadge,
+            },
+            x: 0.82,
+            y: 0.32,
+            width: 0.20,
+            height: 0.10,
+            rotation_deg: 10.0,
+            opacity: 0.9,
+            bg_color: HexColor::rgb(245, 158, 11),
+            text_color: HexColor::WHITE,
+            font_scale: 1.0,
+            visible: true,
+        },
+        DesignOverlay {
+            id: "ov_callout".into(),
+            content: OverlayContent::TextCallout {
+                text: "Mới 2026".into(),
+                show_card: true,
+            },
+            x: 0.50,
+            y: 0.90,
+            width: 0.34,
+            height: 0.06,
+            rotation_deg: 0.0,
+            opacity: 1.0,
+            bg_color: HexColor::rgb(6, 78, 59),
+            text_color: HexColor::WHITE,
+            font_scale: 1.0,
+            visible: true,
+        },
+    ];
+
+    let custom = DesignTemplate::from_slide(
+        "Thiết kế riêng của tôi".into(),
+        TemplateCategory::Custom,
+        &project.slides[0],
+    );
+    assert!(custom.is_custom);
+    custom.apply_to_slide(&mut project.slides[1]);
+    project.custom_templates.push(custom);
+
+    save_project(&proj_path, &project).unwrap();
+    let loaded = load_project(&proj_path).unwrap();
+    assert_eq!(loaded.custom_templates.len(), 1);
+    assert_eq!(loaded.slides[1].overlays.len(), 4);
+    assert_eq!(loaded.slides[1].decoration, DecorationStyle::BottomWave);
+    assert_eq!(loaded.slides[1].layout, SlideLayout::SplitLeft);
+
+    // Render all 8 layouts & decorations at small preview size without panicking
+    let mut engine = RenderEngine::new();
+    for (&layout, &deco) in SlideLayout::ALL.iter().zip(DecorationStyle::ALL.iter()) {
+        let mut proj = loaded.clone();
+        proj.slides[0].layout = layout;
+        proj.slides[0].decoration = deco;
+        let pm = engine
+            .render_slide(&proj, 0, DeviceTarget::IosPhone63, "vi", None, Some(260))
+            .unwrap();
+        assert!(pm.width() > 0 && pm.height() > 0);
+    }
+    // Regression: tiny left-rail thumbnails (120px-180px) with MetricCard/BadgePill/TextCallout overlays must never panic on font-size clamps
+    for dim in [120, 180] {
+        let pm = engine
+            .render_slide(&loaded, 0, DeviceTarget::IosPhone63, "vi", None, Some(dim))
+            .unwrap();
+        assert!(pm.width() > 0 && pm.height() > 0);
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn project_roundtrip_and_templates() {
     let dir = temp_test_dir("roundtrip");
     let proj_path = dir.join("test.shipapp.json");
@@ -47,10 +238,10 @@ fn project_roundtrip_and_templates() {
     project.ensure_locale("ja", "日本語");
 
     let templates = built_in_templates();
-    assert_eq!(templates.len(), 6);
+    assert_eq!(templates.len(), 100);
     let emerald = templates
         .iter()
-        .find(|t| t.id == TemplateId::EmeraldFintech)
+        .find(|t| t.id == template_ids::EMERALD_FINTECH)
         .unwrap();
     emerald.apply_to_slide(&mut project.slides[0]);
     save_project(&proj_path, &project).unwrap();
@@ -267,4 +458,119 @@ fn export_both_with_zip_and_verify_headers() {
     assert!(names.iter().any(|n| n.ends_with("icons/ios/AppIcon.appiconset/Contents.json")));
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ui_lang_12_languages_complete_and_serde_roundtrip() {
+    assert_eq!(UiLang::ALL.len(), 12, "Expected 12 UI languages");
+
+    let mut codes = HashSet::new();
+    let mut names = HashSet::new();
+    for &lang in UiLang::ALL {
+        assert!(codes.insert(lang.code()), "Duplicate UI lang code: {}", lang.code());
+        assert!(
+            names.insert(lang.native_name()),
+            "Duplicate UI lang native name: {}",
+            lang.native_name()
+        );
+
+        let json = serde_json::to_string(&lang).unwrap();
+        let back: UiLang = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, lang, "Serde roundtrip mismatch for {lang:?}");
+
+        for &key in TextKey::ALL {
+            let val = tr(lang, key);
+            assert!(!val.trim().is_empty(), "Empty translation for {lang:?} / {key:?}");
+        }
+    }
+
+    assert_eq!(UiLang::from_code("zh-CN"), Some(UiLang::ZhHans));
+    assert_eq!(UiLang::from_code("zh-TW"), Some(UiLang::ZhHant));
+    assert_eq!(UiLang::from_code("ja-JP"), Some(UiLang::Ja));
+    assert_eq!(UiLang::from_code("pt-BR"), Some(UiLang::Pt));
+
+    let en_tab = tr(UiLang::En, TextKey::TabScreenshots);
+    for &lang in &[
+        UiLang::ZhHans,
+        UiLang::ZhHant,
+        UiLang::Ja,
+        UiLang::Ko,
+        UiLang::Es,
+        UiLang::Fr,
+        UiLang::De,
+        UiLang::Pt,
+        UiLang::Id,
+        UiLang::Th,
+    ] {
+        assert_ne!(
+            tr(lang, TextKey::ActionExport),
+            "",
+            "ActionExport should be non-empty for {lang:?}"
+        );
+        if lang != UiLang::De {
+            assert_ne!(
+                tr(lang, TextKey::TabScreenshots),
+                en_tab,
+                "Expected localized TabScreenshots for {lang:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn popular_25_store_locales_fastlane_and_multilingual_render() {
+    assert_eq!(
+        POPULAR_STORE_LOCALES.len(),
+        25,
+        "Expected 25 popular store locales"
+    );
+
+    let mut codes = HashSet::new();
+    for spec in POPULAR_STORE_LOCALES {
+        assert!(codes.insert(spec.code), "Duplicate store locale: {}", spec.code);
+        assert!(!apple_fastlane_locale(spec.code).is_empty());
+        assert!(!play_fastlane_locale(spec.code).is_empty());
+
+        let slide_txt = starter_slide_text(spec.code, 0);
+        assert!(!slide_txt.badge.trim().is_empty());
+        assert!(!slide_txt.headline.trim().is_empty());
+        assert!(!slide_txt.subtitle.trim().is_empty());
+
+        let banner_txt = starter_banner_text(spec.code, "ShipApp");
+        assert!(!banner_txt.badge.trim().is_empty());
+        assert!(!banner_txt.headline.trim().is_empty());
+        assert!(!banner_txt.tagline.trim().is_empty());
+    }
+
+    assert_eq!(apple_fastlane_locale("en"), "en-US");
+    assert_eq!(apple_fastlane_locale("zh-CN"), "zh-Hans");
+    assert_eq!(apple_fastlane_locale("zh-TW"), "zh-Hant");
+    assert_eq!(play_fastlane_locale("ja-JP"), "ja-JP");
+    assert_eq!(play_fastlane_locale("ko-KR"), "ko-KR");
+    assert_eq!(apple_fastlane_locale("ar-SA"), "ar-SA");
+    assert!(is_rtl_locale("ar"));
+    assert!(is_rtl_locale("ar-SA"));
+    assert!(!is_rtl_locale("vi"));
+    assert!(!is_rtl_locale("en-US"));
+
+    let mut project = ShipProject::demo_project();
+    let sample_locales = [
+        "vi", "en-US", "ja", "ko", "zh-Hans", "zh-Hant", "th", "ar", "ru", "es-ES", "fr-FR",
+        "de-DE", "pt-BR", "id", "hi",
+    ];
+    for loc in sample_locales {
+        project.ensure_locale_with_starter(loc, loc);
+    }
+
+    let mut engine = RenderEngine::new();
+    for loc in sample_locales {
+        let pm = engine
+            .render_slide(&project, 0, DeviceTarget::IosPhone63, loc, None, Some(280))
+            .unwrap();
+        assert!(pm.width() > 0 && pm.height() > 0);
+        let data = pm.data();
+        let first = &data[0..4];
+        let has_variance = data.as_chunks::<4>().0.iter().any(|px| px != first);
+        assert!(has_variance, "Rendered slide for locale '{loc}' appears blank");
+    }
 }

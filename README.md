@@ -4,7 +4,7 @@
 
 **ShipApp** là ứng dụng desktop đa nền tảng (macOS / Linux / Windows) viết bằng Rust trên nền **GPUI 0.3 / GPUI Kit 1.2**, giúp nhà phát triển tạo trọn bộ ảnh chuẩn bị upload lên **Apple App Store Connect** và **Google Play Console** (cập nhật chuẩn kích thước 2026).
 
-> **English summary:** ShipApp is a cross-platform Rust desktop studio built with **GPUI / GPUI Kit** (plus a headless CLI) that generates complete App Store & Google Play store asset packs: marketing screenshots with vector device frames, Google Play Feature Graphic (`1024×500`), iOS/Android App Icon packs (`AppIcon.appiconset` + `res/mipmap-*`), multi-language localizations, `.shipapp.json` projects, automated compliance validation, Fastlane (`deliver`/`supply`) folder structures, and `.zip` archives.
+> **English summary:** ShipApp is a cross-platform Rust desktop studio built with **GPUI / GPUI Kit** (plus a headless CLI) that generates complete App Store & Google Play store asset packs: **100 built-in templates** across 10 categories + **custom reusable templates** with a full **drag-and-drop canvas**, Google Play Feature Graphic (`1024×500`), iOS/Android App Icon packs (`AppIcon.appiconset` + `res/mipmap-*`), a **12-language Studio UI**, **25 popular App Store & Google Play locales** (with one-click regional packs, starter copy, Fastlane mapping, and multi-script/RTL rendering), `.shipapp.json` projects, automated compliance validation, Fastlane (`deliver`/`supply`) folder structures, and `.zip` archives.
 
 <p align="center">
   <img src="docs/images/studio-screenshots.png" alt="ShipApp — Screenshot Studio trên GPUI" width="100%" />
@@ -12,13 +12,18 @@
 
 ## Giao diện Studio
 
-| Storefront Preview (App Store / Google Play) | Feature Graphic Studio (`1024 × 500`) |
+| Thư viện 100+ Mẫu & Mẫu tự thiết kế (Kéo thả) | Storefront Preview (App Store / Google Play) |
 | :---: | :---: |
-| ![Storefront Preview](docs/images/studio-storefront.png) | ![Feature Graphic Studio](docs/images/studio-feature-graphic.png) |
+| ![100+ Template Gallery](docs/images/studio-templates.png) | ![Storefront Preview](docs/images/studio-storefront.png) |
 
-| App Icon Pack & Mockup thực tế | Export, Launch Readiness & Kiểm tra chuẩn Store |
+| Feature Graphic Studio (`1024 × 500`) | App Icon Pack & Mockup thực tế |
 | :---: | :---: |
-| ![App Icon Pack](docs/images/studio-icon-pack.png) | ![Export & Launch Readiness](docs/images/studio-export.png) |
+| ![Feature Graphic Studio](docs/images/studio-feature-graphic.png) | ![App Icon Pack](docs/images/studio-icon-pack.png) |
+
+### Export, Launch Readiness & Quản lý 25 ngôn ngữ Store
+<p align="center">
+  <img src="docs/images/studio-export.png" alt="Export, Launch Readiness & 25 Store Locales" width="100%" />
+</p>
 
 ## Ảnh mẫu xuất trực tiếp từ ShipApp
 
@@ -34,15 +39,14 @@
 
 ## Tính năng chính
 
-1. **Screenshot Studio**
-   - Quản lý nhiều slide (1–10 slide): thêm, nhân bản, đổi thứ tự, xóa; thanh trái chia tab `Slides | Templates`.
-   - Chế độ xem trung tâm chuyển nhanh `Editor | App Store | Google Play` (mô phỏng trang Store thực tế kèm thanh HUD nổi zoom `Fit / +/-` và ẩn/hiện tùy chọn).
-   - Khung thiết bị vector sắc nét: iPhone Dynamic Island (Titanium Dark / Silver), Android punch-hole (Dark / Light), iPad / Tablet, và chế độ không khung (**Frameless**).
-   - 5 bố cục minh họa bằng thẻ schematic trực quan: Chữ trên (`Text Top`), Chữ dưới (`Text Bottom`), Chỉ máy (`Centered`), Nghiêng trái (`Tilt Left`), Nghiêng phải (`Tilt Right`).
-   - Nền đa dạng: Màu đơn (`Solid`), Gradient tuyến tính tùy góc (`Linear Gradient`), và `Mesh Glow` kèm tùy chọn lưới trang trí; chọn màu trực tiếp bằng `ColorSelect` và áp dụng nhanh style sang mọi slide.
-   - Nhập tiêu đề / phụ đề nhiều dòng bằng `Textarea`, kéo-thả trực tiếp ảnh **PNG / JPG / WebP** vào vùng canvas hoặc thẻ Drop Zone.
-   - 6 mẫu thiết kế (Templates) dựng sẵn, áp dụng cho 1 slide hoặc toàn bộ dự án.
-   - Hỗ trợ tiếng Việt có dấu đầy đủ nhờ `cosmic-text`.
+1. **Screenshot Studio, 100+ Mẫu & Kéo thả Canvas**
+   - Quản lý nhiều slide (1–10 slide): thêm, nhân bản, **kéo thả đổi thứ tự slide**, xóa; thanh trái chia tab `Slides | Mẫu (100+)`.
+   - Chế độ xem trung tâm chuyển nhanh `Thiết kế | App Store | Play | 100+ Mẫu` kèm thanh HUD nổi zoom `Fit / +/-` và nút bật/tắt khung kéo thả.
+   - **100 mẫu thiết kế dựng sẵn** chia đều cho **10 nhóm ngành** (`Fintech`, `Social`, `Productivity`, `AI & Tech`, `E-Commerce`, `Health`, `Gaming`, `Education`, `Travel & Food`, `Minimal & Luxury`) với tìm kiếm nhanh, lọc sáng/tối và **8 họa tiết nền** (`None`, `Dots`, `Stripes`, `Rings`, `Orbs`, `Wave`, `Split`, `Glow Grid`).
+   - **Mẫu tự thiết kế (Custom Templates)**: lưu slide đang chỉnh thành mẫu dùng lại hoặc nhân bản mẫu bất kỳ để tùy biến (lưu đồng thời trong `.shipapp.json` và thư viện máy `~/.config/shipapp/custom_templates.json`).
+   - **Kéo thả trực tiếp kiểu Canva**: kéo mẫu thả vào canvas hoặc thẻ Slide; kéo **9 thành phần thiết kế** (`BadgePill`, `MetricCard`, `TextCallout`, `Shape`, `ImageSticker`) từ tab **`Lớp`** thả đúng tọa độ; kéo trực tiếp khối chữ, khung thiết bị và các lớp overlay kèm đường gióng **bắt dính trung tâm (magnetic center-snap)** và phím xóa nhanh.
+   - **8 bố cục** minh họa bằng thẻ schematic trực quan (`Text Top`, `Text Bottom`, `Centered`, `Tilt Left`, `Tilt Right`, `Split Left`, `Split Right`, `Hero Peek`) cùng khung iPhone Dynamic Island, Android punch-hole, iPad/Tablet và chế độ không khung (**Frameless**).
+   - Nền đa dạng: Màu đơn (`Solid`), Gradient tuyến tính tùy góc, và `Mesh Glow`; chọn màu trực tiếp bằng `ColorSelect` và kéo-thả ảnh **PNG / JPG / WebP** vào canvas.
 2. **Google Play Feature Graphic Studio (`1024 × 500`)**
    - Bố cục banner 3 kiểu hiển thị bằng thẻ schematic trực quan, đồng bộ màu từ Slide 1, `Textarea` nhiều dòng, `ColorSelect` và kéo-thả ảnh màn hình xem trước trực tiếp vào stage.
    - Đường lưới vùng an toàn (Safe-Zone Guide) **chỉ hiển thị khi xem trước**, tự động ẩn khi xuất file thật.
@@ -54,9 +58,11 @@
      - `icons/google_play/PlayStore_512x512.png` (PNG **32-bit RGBA**, `<= 1024 KB`)
      - `icons/ios/AppIcon.appiconset/` kèm `Contents.json` chuẩn Xcode (18 kích thước)
      - `icons/android/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/` (`ic_launcher.png`, `ic_launcher_round.png`, `ic_launcher_foreground.png`)
-4. **Đa ngôn ngữ & Ma trận độ phủ (Localizations Coverage Matrix)**
-   - Mặc định `vi` và `en-US`; thêm nhanh `ja`, `ko`, `zh-Hans`, `fr-FR`, `de-DE`, `es-ES` hoặc mã locale tùy chỉnh.
-   - Hỗ trợ nội dung chữ riêng và ảnh chụp màn hình override theo từng ngôn ngữ, kèm bảng theo dõi độ phủ bản địa hóa trước khi xuất.
+4. **Đa ngôn ngữ: 25 ngôn ngữ Store phổ biến & Render đa chữ viết / RTL**
+   - Hỗ trợ **25 ngôn ngữ phổ biến** trên App Store Connect & Google Play Console (`vi`, `en-US`, `en-GB`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `es-MX`, `fr-FR`, `de-DE`, `pt-BR`, `pt-PT`, `it`, `ru`, `id`, `th`, `ms`, `ar`, `hi`, `tr`, `nl-NL`, `pl`, `uk`, `sv`) cùng mã BCP-47 tùy chỉnh.
+   - **4 gói thêm nhanh 1 chạm**: `Global Top 5`, `Southeast Asia`, `Europe`, `East Asia`.
+   - Tự động điền nội dung mẫu bản địa hóa (starter copy) cho từng ngôn ngữ, hiển thị ánh xạ mã **Fastlane iOS/Play**, theo dõi ma trận độ phủ slide và hỗ trợ override ảnh chụp màn hình riêng theo ngôn ngữ.
+   - Tự động chọn font hệ thống phù hợp cho chữ **CJK (Nhật/Hàn/Trung)**, **Thái**, **Devanagari**, **Cyrillic**, **tiếng Việt** và tự động căn phải (**RTL**) cho **tiếng Ả Rập** (`ar`).
 5. **Kiểm tra chuẩn Store tự động (Validator & Launch Readiness)**
    - Banner tổng quan mức độ sẵn sàng (Launch Readiness), danh sách kiểm tra có bộ lọc (`All / Error / Warn / Pass`) và xác minh header file thực tế sau khi xuất (kích thước, kênh alpha RGB8/RGBA8, giới hạn dung lượng, đường dẫn ảnh nguồn).
    - Lưu báo cáo `validation_report.json` cùng bộ ảnh xuất.
@@ -65,11 +71,12 @@
    - Standard: `app_store/<locale>/<target>/01_slide.png`, `google_play/<locale>/...`, `icons/...`
    - Fastlane: `fastlane/screenshots/<apple_locale>/APP_IPHONE_63_01.png` và `fastlane/metadata/android/<play_locale>/images/{phoneScreenshots,featureGraphic,icon}.png`
    - Đóng gói tùy chọn `<app>_store_assets.zip`.
-7. **Trải nghiệm studio desktop: Undo/Redo, Phím tắt, Status Bar, VI/EN & Theme**
+7. **Trải nghiệm studio desktop: 12 ngôn ngữ giao diện, Undo/Redo, Phím tắt, Status Bar & Theme**
+   - **12 ngôn ngữ giao diện Studio** chọn qua menu Popover trên header (tự lưu cấu hình): `Tiếng Việt`, `English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Français`, `Deutsch`, `Português`, `Bahasa Indonesia`, `ภาษาไทย`.
    - Lịch sử **Undo / Redo** có giới hạn và gộp thao tác gõ phím liên tiếp (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`).
    - Phím tắt nhanh: `Cmd/Ctrl+S` (Lưu), `Cmd/Ctrl+Shift+S` (Lưu thành), `Cmd/Ctrl+O` (Mở), `Cmd/Ctrl+E` (Xuất), `Cmd/Ctrl+N` (Thêm slide), `Cmd/Ctrl+D` (Nhân bản slide), `Cmd/Ctrl+1..4` (Chuyển tab), `Cmd/Ctrl+=/- /0` (Zoom).
    - Thanh trạng thái (Status Bar) dưới cùng hiển thị tệp dự án/trạng thái chưa lưu, locale, thông số target, số bước undo và nút kiểm tra chuẩn Store.
-   - Song ngữ giao diện **VI / EN** & **Dark / Light theme** chuyển trực tiếp trên thanh tiêu đề.
+   - Chuyển nhanh **Dark / Light theme** trực tiếp trên thanh tiêu đề.
 
 ## Bảng kích thước chuẩn 2026
 

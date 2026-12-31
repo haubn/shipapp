@@ -147,6 +147,46 @@ impl BackgroundStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DecorationStyle {
+    #[default]
+    None,
+    DotMatrix,
+    DiagonalStripes,
+    ConcentricRings,
+    CornerOrbs,
+    BottomWave,
+    GeometricSplit,
+    GlowGrid,
+}
+
+impl DecorationStyle {
+    pub const ALL: &'static [DecorationStyle] = &[
+        Self::None,
+        Self::DotMatrix,
+        Self::DiagonalStripes,
+        Self::ConcentricRings,
+        Self::CornerOrbs,
+        Self::BottomWave,
+        Self::GeometricSplit,
+        Self::GlowGrid,
+    ];
+
+    pub fn label(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::None => lang.pick("Trơn", "None"),
+            Self::DotMatrix => lang.pick("Chấm bi", "Dots"),
+            Self::DiagonalStripes => lang.pick("Sọc chéo", "Stripes"),
+            Self::ConcentricRings => lang.pick("Vòng tròn", "Rings"),
+            Self::CornerOrbs => lang.pick("Quả cầu", "Orbs"),
+            Self::BottomWave => lang.pick("Sóng đáy", "Wave"),
+            Self::GeometricSplit => lang.pick("Cắt chéo", "Split"),
+            Self::GlowGrid => lang.pick("Lưới sáng", "Glow Grid"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SlideLayout {
     #[default]
     TextTop,
@@ -154,6 +194,9 @@ pub enum SlideLayout {
     DeviceOnly,
     TiltedLeft,
     TiltedRight,
+    SplitLeft,
+    SplitRight,
+    HeroPeek,
 }
 
 impl SlideLayout {
@@ -163,6 +206,9 @@ impl SlideLayout {
         Self::DeviceOnly,
         Self::TiltedLeft,
         Self::TiltedRight,
+        Self::SplitLeft,
+        Self::SplitRight,
+        Self::HeroPeek,
     ];
 
     pub fn label(self, lang: UiLang) -> &'static str {
@@ -172,6 +218,135 @@ impl SlideLayout {
             Self::DeviceOnly => lang.pick("Chỉ máy", "Centered"),
             Self::TiltedLeft => lang.pick("Nghiêng trái", "Tilt Left"),
             Self::TiltedRight => lang.pick("Nghiêng phải", "Tilt Right"),
+            Self::SplitLeft => lang.pick("Chữ trái", "Split Left"),
+            Self::SplitRight => lang.pick("Chữ phải", "Split Right"),
+            Self::HeroPeek => lang.pick("Cận cảnh", "Hero Peek"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShapeKind {
+    #[default]
+    GlowOrb,
+    RoundedCard,
+    Ring,
+    StarBadge,
+}
+
+impl ShapeKind {
+    pub const ALL: &'static [ShapeKind] = &[
+        Self::GlowOrb,
+        Self::RoundedCard,
+        Self::Ring,
+        Self::StarBadge,
+    ];
+
+    pub fn label(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::GlowOrb => lang.pick("Ánh sáng", "Glow Orb"),
+            Self::RoundedCard => lang.pick("Thẻ bo góc", "Card"),
+            Self::Ring => lang.pick("Vòng nhẫn", "Ring"),
+            Self::StarBadge => lang.pick("Ngôi sao", "Starburst"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OverlayContent {
+    BadgePill {
+        text: String,
+    },
+    TextCallout {
+        text: String,
+        #[serde(default = "default_true")]
+        show_card: bool,
+    },
+    MetricCard {
+        value: String,
+        label: String,
+    },
+    Shape {
+        shape: ShapeKind,
+    },
+    ImageSticker {
+        path: String,
+    },
+}
+
+fn default_overlay_width() -> f32 {
+    0.36
+}
+fn default_overlay_height() -> f32 {
+    0.08
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignOverlay {
+    pub id: String,
+    pub content: OverlayContent,
+    /// Normalized center X on the slide canvas (0.0..=1.0).
+    pub x: f32,
+    /// Normalized center Y on the slide canvas (0.0..=1.0).
+    pub y: f32,
+    #[serde(default = "default_overlay_width")]
+    pub width: f32,
+    #[serde(default = "default_overlay_height")]
+    pub height: f32,
+    #[serde(default)]
+    pub rotation_deg: f32,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    #[serde(default = "default_badge_bg")]
+    pub bg_color: HexColor,
+    #[serde(default = "default_white")]
+    pub text_color: HexColor,
+    #[serde(default = "default_one")]
+    pub font_scale: f32,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+}
+
+impl DesignOverlay {
+    pub fn display_label(&self, lang: UiLang) -> String {
+        match &self.content {
+            OverlayContent::BadgePill { text } => {
+                let t = text.trim();
+                if t.is_empty() {
+                    lang.pick("Nhãn Pill", "Badge Pill").to_string()
+                } else {
+                    t.to_string()
+                }
+            }
+            OverlayContent::TextCallout { text, .. } => {
+                let t = text.lines().next().unwrap_or("").trim();
+                if t.is_empty() {
+                    lang.pick("Chữ nổi", "Callout").to_string()
+                } else {
+                    t.to_string()
+                }
+            }
+            OverlayContent::MetricCard { value, label } => {
+                if label.trim().is_empty() {
+                    value.trim().to_string()
+                } else {
+                    format!("{} • {}", value.trim(), label.trim())
+                }
+            }
+            OverlayContent::Shape { shape } => shape.label(lang).to_string(),
+            OverlayContent::ImageSticker { path } => {
+                if path.trim().is_empty() {
+                    lang.pick("Sticker ảnh", "Image Sticker").to_string()
+                } else {
+                    Path::new(path)
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Sticker")
+                        .to_string()
+                }
+            }
         }
     }
 }
@@ -231,13 +406,19 @@ pub struct SlideConfig {
     pub texts: BTreeMap<String, LocalizedSlideText>,
     pub background: BackgroundStyle,
     #[serde(default)]
+    pub decoration: DecorationStyle,
+    #[serde(default)]
     pub layout: SlideLayout,
     #[serde(default)]
     pub device_frame: DeviceFrameStyle,
     #[serde(default = "default_device_scale")]
     pub device_scale: f32,
     #[serde(default)]
+    pub device_offset_x: f32,
+    #[serde(default)]
     pub device_offset_y: f32,
+    #[serde(default)]
+    pub text_offset_y: f32,
     #[serde(default = "default_white")]
     pub headline_color: HexColor,
     #[serde(default = "default_subtitle_color")]
@@ -252,6 +433,8 @@ pub struct SlideConfig {
     pub font_family: String,
     #[serde(default = "default_true")]
     pub show_shadow: bool,
+    #[serde(default)]
+    pub overlays: Vec<DesignOverlay>,
 }
 
 fn default_device_scale() -> f32 {
@@ -273,7 +456,7 @@ fn default_badge_bg() -> HexColor {
     HexColor::rgba(255, 255, 255, 42)
 }
 fn default_font_family() -> String {
-    "DejaVu Sans".to_string()
+    "Sans-Serif".to_string()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -458,6 +641,8 @@ pub struct ShipProject {
     pub enabled_targets: Vec<DeviceTarget>,
     #[serde(default)]
     pub slides: Vec<SlideConfig>,
+    #[serde(default)]
+    pub custom_templates: Vec<crate::templates::DesignTemplate>,
     pub feature_graphic: FeatureGraphicConfig,
     pub icon: AppIconConfig,
     pub export: ExportConfig,
@@ -581,10 +766,13 @@ impl ShipProject {
             localized_screenshots: BTreeMap::new(),
             texts,
             background: bg,
+            decoration: DecorationStyle::None,
             layout,
             device_frame: DeviceFrameStyle::Auto,
             device_scale: 1.0,
+            device_offset_x: 0.0,
             device_offset_y: 0.0,
+            text_offset_y: 0.0,
             headline_color,
             subtitle_color,
             badge_bg,
@@ -592,6 +780,7 @@ impl ShipProject {
             headline_scale: 1.0,
             font_family: default_font_family(),
             show_shadow: true,
+            overlays: Vec::new(),
         };
 
         Self {
@@ -614,6 +803,7 @@ impl ShipProject {
                 DeviceTarget::IosPhone69,
                 DeviceTarget::PlayPhonePortrait,
             ],
+            custom_templates: Vec::new(),
             slides: vec![
                 make_slide(
                     "slide_01",
@@ -808,6 +998,38 @@ impl ShipProject {
             .or_default();
     }
 
+    pub fn fill_starter_copy_for_locale(&mut self, code: &str) {
+        let code = code.trim();
+        if code.is_empty() {
+            return;
+        }
+        for (idx, slide) in self.slides.iter_mut().enumerate() {
+            let entry = slide.texts.entry(code.to_string()).or_default();
+            if entry.headline.trim().is_empty()
+                && entry.subtitle.trim().is_empty()
+                && entry.badge.trim().is_empty()
+            {
+                *entry = starter_slide_text(code, idx);
+            }
+        }
+        let fg_entry = self
+            .feature_graphic
+            .texts
+            .entry(code.to_string())
+            .or_default();
+        if fg_entry.headline.trim().is_empty()
+            && fg_entry.tagline.trim().is_empty()
+            && fg_entry.badge.trim().is_empty()
+        {
+            *fg_entry = starter_banner_text(code, &self.app_name);
+        }
+    }
+
+    pub fn ensure_locale_with_starter(&mut self, code: &str, name: &str) {
+        self.ensure_locale(code, name);
+        self.fill_starter_copy_for_locale(code);
+    }
+
     pub fn remove_locale(&mut self, code: &str) -> bool {
         if self.locales.len() <= 1 {
             return false;
@@ -829,27 +1051,7 @@ impl ShipProject {
         let id = format!("slide_{next_num:02}");
         let mut texts = BTreeMap::new();
         for loc in &self.locales {
-            let (badge, headline, subtitle) = if loc.code.starts_with("vi") {
-                (
-                    "TÍNH NĂNG MỚI".to_string(),
-                    format!("Trải nghiệm nổi bật\nsố {next_num}"),
-                    "Thêm mô tả ngắn gọn để làm nổi bật giá trị sản phẩm.".to_string(),
-                )
-            } else {
-                (
-                    "HIGHLIGHT".to_string(),
-                    format!("Key feature\nnumber {next_num}"),
-                    "Add a concise caption that highlights your app's value.".to_string(),
-                )
-            };
-            texts.insert(
-                loc.code.clone(),
-                LocalizedSlideText {
-                    badge,
-                    headline,
-                    subtitle,
-                },
-            );
+            texts.insert(loc.code.clone(), starter_slide_text(&loc.code, next_num - 1));
         }
 
         let base_style = self
@@ -879,10 +1081,13 @@ impl ShipProject {
             localized_screenshots: BTreeMap::new(),
             texts,
             background: base_style,
+            decoration: DecorationStyle::None,
             layout: SlideLayout::TextTop,
             device_frame: DeviceFrameStyle::Auto,
             device_scale: 1.0,
+            device_offset_x: 0.0,
             device_offset_y: 0.0,
+            text_offset_y: 0.0,
             headline_color: h_col,
             subtitle_color: s_col,
             badge_bg: b_bg,
@@ -890,6 +1095,7 @@ impl ShipProject {
             headline_scale: 1.0,
             font_family: default_font_family(),
             show_shadow: true,
+            overlays: Vec::new(),
         });
         self.slides.len() - 1
     }
@@ -937,6 +1143,9 @@ impl ShipProject {
                 continue;
             }
             slide.background = src.background.clone();
+            slide.decoration = src.decoration;
+            slide.device_offset_x = src.device_offset_x;
+            slide.text_offset_y = src.text_offset_y;
             slide.headline_color = src.headline_color;
             slide.subtitle_color = src.subtitle_color;
             slide.badge_bg = src.badge_bg;
@@ -945,5 +1154,196 @@ impl ShipProject {
             slide.show_shadow = src.show_shadow;
             slide.font_family = src.font_family.clone();
         }
+    }
+}
+
+/// Generates natural, App Store / Google Play ready starter slide copy
+/// for all 25 popular locales, rotating messaging by slide index.
+pub fn starter_slide_text(locale: &str, slide_index: usize) -> LocalizedSlideText {
+    let lower = locale.trim().to_ascii_lowercase().replace('_', "-");
+    let variant = slide_index % 4;
+    let (badge, headline, subtitle) = match lower.as_str() {
+        l if l.starts_with("vi") => match variant {
+            0 => ("RA MẮT 2026", "Quản lý công việc\nsiêu mượt mỗi ngày", "Lập kế hoạch, theo dõi tiến độ và cộng tác tức thì."),
+            1 => ("ĐỒNG BỘ TỨC THÌ", "Báo cáo trực quan\ntheo thời gian thực", "Biểu đồ năng suất rõ nét và nhắc nhở thông minh."),
+            2 => ("BẢO MẬT CAO", "Dữ liệu luôn riêng tư\nvà an toàn tuyệt đối", "Mã hóa đầu cuối, sao lưu tự động trên đám mây."),
+            _ => ("TỐI ƯU HIỆU SUẤT", "Hoàn thành mục tiêu\nnhanh gấp đôi", "Tự động hóa tác vụ lặp lại chỉ với một chạm."),
+        },
+        l if l.starts_with("zh-hant") || l.starts_with("zh-tw") || l.starts_with("zh-hk") => match variant {
+            0 => ("2026 全新推出", "掌控每一天\n效率倍增", "規劃任務、追蹤進度，隨時隨地流暢協作。"),
+            1 => ("即時同步", "數據一目了然\n掌握關鍵洞察", "視覺化圖表與智慧提醒，讓決策更快更準。"),
+            2 => ("隱私安全", "端對端加密\n守護您的資料", "自動雲端備份，離線也能安心順暢使用。"),
+            _ => ("極速體驗", "一鍵自動化\n專注重要目標", "簡化繁瑣流程，釋放更多寶貴時間。"),
+        },
+        l if l.starts_with("zh") => match variant {
+            0 => ("2026 全新上线", "掌控每一天\n效率翻倍", "规划任务、追踪进度，随时随地流畅协作。"),
+            1 => ("实时同步", "数据一目了然\n洞察关键趋势", "可视化图表与智能提醒，让决策更快更准。"),
+            2 => ("隐私安全", "端到端加密\n守护你的数据", "自动云端备份，离线也能安心流畅使用。"),
+            _ => ("极速体验", "一键自动化\n专注核心目标", "简化繁琐流程，释放更多宝贵时间。"),
+        },
+        l if l.starts_with("ja") => match variant {
+            0 => ("2026年 新登場", "毎日をもっと\nスマートに整理", "タスク管理と進捗確認をいつでも快適に。"),
+            1 => ("リアルタイム同期", "ひと目でわかる\n分析ダッシュボード", "視覚的なグラフとスマート通知で生産性向上。"),
+            2 => ("高い安全性", "大切なデータを\nしっかり保護", "エンドツーエンド暗号化と自動バックアップ対応。"),
+            _ => ("爆速ワークフロー", "ワンタップで自動化\n目標を最速達成", "面倒な作業を減らし、本当に大切なことに集中。"),
+        },
+        l if l.starts_with("ko") => match variant {
+            0 => ("2026 신규 출시", "하루의 모든 일정을\n한눈에 관리하세요", "어디서나 빠르고 간편한 일정 및 협업 관리."),
+            1 => ("실시간 동기화", "스마트한 인사이트\n바로 확인하기", "직관적인 차트와 맞춤 알림으로 생산성 극대화."),
+            2 => ("강력한 보안", "안전하게 보호되는\n나만의 데이터", "종단간 암호화와 자동 클라우드 백업 지원."),
+            _ => ("빠른 워크플로우", "한 번의 터치로\n더 빠르게 완료", "반복 작업을 자동화하고 핵심 목표에 집중하세요."),
+        },
+        l if l.starts_with("es-mx") || l.starts_with("es-419") => match variant {
+            0 => ("NUEVO EN 2026", "Organiza tu día\ncon total claridad", "Planifica tareas, mide avances y avanza sin límites."),
+            1 => ("SYNC EN VIVO", "Métricas claras\nen un solo vistazo", "Gráficos visuales y recordatorios inteligentes."),
+            2 => ("PRIVACIDAD", "Tus datos siempre\nprotegidos", "Cifrado seguro y respaldo automático en la nube."),
+            _ => ("MÁS RÁPIDO", "Logra tus metas\nen la mitad de tiempo", "Automatiza tareas repetitivas con un solo toque."),
+        },
+        l if l.starts_with("es") => match variant {
+            0 => ("NOVEDAD 2026", "Planifica tu día\ncon total claridad", "Organiza tareas, sigue tu progreso y colabora al instante."),
+            1 => ("TIEMPO REAL", "Información clave\nde un vistazo", "Paneles visuales y alertas inteligentes cada semana."),
+            2 => ("SEGURIDAD", "Privacidad total\nen cada dispositivo", "Cifrado de extremo a extremo y copia automática."),
+            _ => ("PRODUCTIVIDAD", "Consigue más\nen menos tiempo", "Flujos ágiles diseñados para tu ritmo diario."),
+        },
+        l if l.starts_with("fr") => match variant {
+            0 => ("NOUVEAU 2026", "Organisez vos journées\nsans effort", "Planifiez vos tâches et collaborez partout."),
+            1 => ("SYNCHRO DIRECTE", "Vos indicateurs clés\nen un coup d’œil", "Graphiques clairs et rappels intelligents."),
+            2 => ("CONFIDENTIALITÉ", "Vos données restent\n100 % protégées", "Chiffrement sécurisé et sauvegarde cloud auto."),
+            _ => ("PERFORMANCE", "Atteignez vos objectifs\nplus rapidement", "Automatisez vos routines en un seul geste."),
+        },
+        l if l.starts_with("de") => match variant {
+            0 => ("NEU IN 2026", "Deinen Tag klar\nund smart planen", "Aufgaben organisieren und Fortschritte live verfolgen."),
+            1 => ("ECHTZEIT-SYNC", "Alle Kennzahlen\nauf einen Blick", "Anschauliche Diagramme und clevere Erinnerungen."),
+            2 => ("DATENSCHUTZ", "Deine Daten sind\njederzeit geschützt", "Ende-zu-Ende-Verschlüsselung & Cloud-Backup."),
+            _ => ("EFFIZIENZ", "Ziele doppelt\nso schnell erreichen", "Wiederkehrende Schritte mit einem Tipp automatisieren."),
+        },
+        l if l.starts_with("pt") => match variant {
+            0 => ("NOVO EM 2026", "Planeje seu dia\ncom total clareza", "Organize tarefas, acompanhe metas e evolua rápido."),
+            1 => ("TEMPO REAL", "Indicadores claros\nem um só lugar", "Gráficos visuais e alertas inteligentes para você."),
+            2 => ("SEGURANÇA", "Seus dados sempre\nprivados e seguros", "Criptografia avançada e backup automático na nuvem."),
+            _ => ("ALTA PERFORMANCE", "Entregue mais\nem menos tempo", "Automatize rotinas com apenas um toque."),
+        },
+        l if l.starts_with("it") => match variant {
+            0 => ("NOVITÀ 2026", "Organizza la giornata\ncon semplicità", "Pianifica attività e collabora ovunque ti trovi."),
+            1 => ("SYNC IMMEDIATO", "Tutti i tuoi dati\na colpo d’occhio", "Grafici chiari e promemoria intelligenti."),
+            2 => ("PRIVACY TOTALE", "I tuoi dati sono\nsempre al sicuro", "Crittografia avanzata e backup automatico."),
+            _ => ("PIÙ VELOCE", "Raggiungi gli obiettivi\ncon un tocco", "Automatizza il lavoro ripetitivo ogni giorno."),
+        },
+        l if l.starts_with("ru") => match variant {
+            0 => ("НОВИНКА 2026", "Планируйте день\nлегко и чётко", "Задачи, прогресс и командная работа в одном месте."),
+            1 => ("ОНЛАЙН-СИНК", "Наглядная аналитика\nс первого взгляда", "Графики продуктивности и умные напоминания."),
+            2 => ("БЕЗОПАСНОСТЬ", "Ваши данные всегда\nпод защитой", "Шифрование и автоматическое облачное копирование."),
+            _ => ("ЭФФЕКТИВНОСТЬ", "Достигайте целей\nвдвое быстрее", "Автоматизируйте рутину одним нажатием."),
+        },
+        l if l.starts_with("id") => match variant {
+            0 => ("BARU 2026", "Atur harimu lebih\nrapi dan fokus", "Kelola tugas, pantau progres, dan kolaborasi cepat."),
+            1 => ("SINKRON LANGSUNG", "Wawasan cerdas\ndalam satu layar", "Grafik visual jelas dan pengingat otomatis."),
+            2 => ("PRIVASI AMAN", "Datamu selalu\nterlindungi penuh", "Enkripsi aman serta cadangan cloud otomatis."),
+            _ => ("LEBIH CEPAT", "Capai targetmu\ntanpa ribet", "Otomatisasi tugas harian hanya dengan satu sentuhan."),
+        },
+        l if l.starts_with("th") => match variant {
+            0 => ("ใหม่ปี 2026", "จัดการวันของคุณ\nได้ง่ายและลงตัว", "วางแผนงาน ติดตามความคืบหน้า และทำงานร่วมกันทันที"),
+            1 => ("ซิงก์เรียลไทม์", "ดูข้อมูลสำคัญ\nได้ในพริบตา", "กราฟสวยงามเข้าใจง่ายพร้อมการแจ้งเตือนอัจฉริยะ"),
+            2 => ("ปลอดภัยสูง", "ข้อมูลของคุณ\nเป็นส่วนตัวเสมอ", "เข้ารหัสเต็มรูปแบบและสำรองข้อมูลบนคลาวด์อัตโนมัติ"),
+            _ => ("เร็วกว่าเดิม", "บรรลุทุกเป้าหมาย\nได้ไวขึ้นสองเท่า", "ลดงานซ้ำซ้อนด้วยการทำงานอัตโนมัติในแตะเดียว"),
+        },
+        l if l.starts_with("ms") => match variant {
+            0 => ("BAHARU 2026", "Urus hari anda\ndengan lebih jelas", "Rancang tugasan dan pantau kemajuan di mana sahaja."),
+            1 => ("SEGERA SYNC", "Laporan pintar\ndalam satu pandangan", "Carta visual dan peringatan pintar setiap hari."),
+            2 => ("SELAMAT & PRIVAT", "Data anda sentiasa\ndilindungi rapi", "Penyulitan penuh dan sandaran awan automatik."),
+            _ => ("LEBIH PANTAS", "Capai matlamat\ndengan satu sentuhan", "Automatikkan tugasan harian untuk jimat masa."),
+        },
+        l if l.starts_with("ar") => match variant {
+            0 => ("جديد 2026", "نظّم يومك\nبوضوح وسهولة", "خطط لمهامك وتابع تقدمك من أي مكان وفي أي وقت."),
+            1 => ("مزامنة فورية", "رؤى ذكية\nفي نظرة واحدة", "رسوم بيانية واضحة وتنبيهات ذكية لرفع إنتاجيتك."),
+            2 => ("أمان كامل", "بياناتك محمية\nوخاصة دائماً", "تشفير متقدم ونسخ احتياطي تلقائي عبر السحابة."),
+            _ => ("أداء أسرع", "حقق أهدافك\nبلمسة واحدة", "أتمت المهام اليومية وركز على ما يهم حقاً."),
+        },
+        l if l.starts_with("hi") => match variant {
+            0 => ("नया 2026", "अपने दिन को\nस्मार्ट तरीके से संवारें", "कार्य योजना, प्रगति ट्रैकिंग और त्वरित सहयोग एक साथ।"),
+            1 => ("रियल-टाइम सिंक", "महत्वपूर्ण आँकड़े\nएक ही नज़र में", "स्पष्ट चार्ट और स्मार्ट रिमाइंडर से बढ़ाएँ उत्पादकता।"),
+            2 => ("सुरक्षित डेटा", "आपकी निजता\nहमेशा सुरक्षित", "एन्क्रिप्टेड स्टोरेज और ऑटो क्लाउड बैकअप।"),
+            _ => ("तेज़ अनुभव", "लक्ष्य पाएँ\nदोगुनी तेज़ी से", "रोज़ाना के काम एक टैप में ऑटोमेट करें।"),
+        },
+        l if l.starts_with("tr") => match variant {
+            0 => ("2026 YENİ", "Gününü net ve\nkolay planla", "Görevleri yönet, ilerlemeyi takip et ve hızlan."),
+            1 => ("ANLIK SENK", "Tüm veriler\ntek bakışta", "Görsel grafikler ve akıllı hatırlatmalarla öne çık."),
+            2 => ("GÜVENLİ", "Verilerin her zaman\nkoruma altında", "Uçtan uca şifreleme ve otomatik bulut yedekleme."),
+            _ => ("DAHA HIZLI", "Hedeflerine\ntek dokunuşla ulaş", "Tekrarlayan işleri kolayca otomatikleştir."),
+        },
+        l if l.starts_with("nl") => match variant {
+            0 => ("NIEUW IN 2026", "Plan je dag\nmet volledig overzicht", "Organiseer taken, volg voortgang en werk sneller."),
+            1 => ("LIVE SYNC", "Slimme inzichten\nin één oogopslag", "Heldere grafieken en handige herinneringen."),
+            2 => ("PRIVACY FIRST", "Jouw gegevens\naltijd veilig", "Sterke versleuteling en automatische cloudback-up."),
+            _ => ("PRODUCTIVITEIT", "Bereik doelen\nin minder tijd", "Automatiseer terugkerende taken met één tik."),
+        },
+        l if l.starts_with("pl") => match variant {
+            0 => ("NOWOŚĆ 2026", "Planuj dzień\nz pełną jasnością", "Zadania, postępy i współpraca w jednym miejscu."),
+            1 => ("SYNC NA ŻYWO", "Czytelne statystyki\nna pierwszy rzut oka", "Wykresy produktywności i inteligentne przypomnienia."),
+            2 => ("BEZPIECZEŃSTWO", "Twoje dane są\nzawsze chronione", "Szyfrowanie i automatyczna kopia w chmurze."),
+            _ => ("SZYBSZA PRACA", "Osiągaj cele\ndwa razy szybciej", "Automatyzuj codzienne zadania jednym dotknięciem."),
+        },
+        l if l.starts_with("uk") => match variant {
+            0 => ("НОВИНКА 2026", "Плануйте день\nлегко та чітко", "Завдання, прогрес і співпраця в одному місці."),
+            1 => ("СИНХРОНІЗАЦІЯ", "Наочна аналітика\nз першого погляду", "Зручні графіки та розумні нагадування."),
+            2 => ("ЗАХИСТ ДАНИХ", "Ваші дані завжди\nу безпеці", "Надійне шифрування та автокопіювання в хмару."),
+            _ => ("ЕФЕКТИВНІСТЬ", "Досягайте цілей\nудвічі швидше", "Автоматизуйте рутину одним дотиком."),
+        },
+        l if l.starts_with("sv") => match variant {
+            0 => ("NYTT 2026", "Planera din dag\nmed full överblick", "Samla uppgifter, mål och samarbete i en app."),
+            1 => ("REALTIDSSYNK", "Smarta insikter\ndirekt på skärmen", "Tydliga grafer och intelligenta påminnelser."),
+            2 => ("SÄKERHET", "Din data är alltid\ntryggt skyddad", "Kryptering och automatisk molnbackup ingår."),
+            _ => ("SNABBARE FLÖDE", "Nå dina mål\npå halva tiden", "Automatisera vardagsuppgifter med ett tryck."),
+        },
+        _ => match variant {
+            0 => ("NEW IN 2026", "Plan your day\nwith total clarity", "Organize tasks, track progress, and ship faster anywhere."),
+            1 => ("REAL-TIME SYNC", "Smart insights\nat a single glance", "Visual charts and intelligent reminders built for focus."),
+            2 => ("PRIVACY FIRST", "Your data stays\nsafe and encrypted", "Automatic cloud backup with seamless offline support."),
+            _ => ("FASTER WORKFLOW", "Reach every goal\nin half the time", "Automate routine steps with a single tap."),
+        },
+    };
+    LocalizedSlideText {
+        badge: badge.to_string(),
+        headline: headline.to_string(),
+        subtitle: subtitle.to_string(),
+    }
+}
+
+/// Generates localized starter copy for Google Play Feature Graphic (1024×500).
+pub fn starter_banner_text(locale: &str, app_name: &str) -> LocalizedBannerText {
+    let lower = locale.trim().to_ascii_lowercase().replace('_', "-");
+    let title = if app_name.trim().is_empty() {
+        "ShipApp".to_string()
+    } else {
+        app_name.trim().to_string()
+    };
+    let (badge, headline, tagline) = match lower.as_str() {
+        l if l.starts_with("vi") => ("NĂNG SUẤT 2026", format!("{title}\nMọi mục tiêu gọn trong tầm tay"), "Đơn giản • Nhanh chóng • Đồng bộ đa thiết bị"),
+        l if l.starts_with("zh-hant") || l.starts_with("zh-tw") || l.starts_with("zh-hk") => ("效率首選 2026", format!("{title}\n讓每一天更高效"), "簡潔設計 • 極速同步 • 跨裝置協作"),
+        l if l.starts_with("zh") => ("效率首选 2026", format!("{title}\n让每一天更高效"), "简洁设计 • 极速同步 • 跨设备协作"),
+        l if l.starts_with("ja") => ("2026年 注目", format!("{title}\n毎日をスマートに加速"), "シンプル • 高速同期 • マルチデバイス対応"),
+        l if l.starts_with("ko") => ("2026 추천 앱", format!("{title}\n더 스마트한 하루의 시작"), "간편함 • 실시간 동기화 • 모든 기기 지원"),
+        l if l.starts_with("es") => ("PRODUCTIVIDAD 2026", format!("{title}\nTu día bajo control"), "Simple • Rápido • Sincronizado en vivo"),
+        l if l.starts_with("fr") => ("PRODUCTIVITÉ 2026", format!("{title}\nMaîtrisez chaque journée"), "Simple • Rapide • Synchro multi-appareils"),
+        l if l.starts_with("de") => ("PRODUKTIVITÄT 2026", format!("{title}\nKlarheit für jeden Tag"), "Einfach • Schnell • Überall synchron"),
+        l if l.starts_with("pt") => ("PRODUTIVIDADE 2026", format!("{title}\nSeus objetivos em foco"), "Simples • Rápido • Sincronizado na nuvem"),
+        l if l.starts_with("it") => ("PRODUTTIVITÀ 2026", format!("{title}\nOgni giorno più chiaro"), "Semplice • Veloce • Sempre sincronizzato"),
+        l if l.starts_with("ru") => ("ПРОДУКТИВНОСТЬ", format!("{title}\nВсе цели под рукой"), "Просто • Быстро • Облачная синхронизация"),
+        l if l.starts_with("id") => ("PRODUKTIVITAS 2026", format!("{title}\nSemua target dalam genggaman"), "Simpel • Cepat • Sinkron lintas perangkat"),
+        l if l.starts_with("th") => ("ผลิตภาพ 2026", format!("{title}\nทุกเป้าหมายอยู่ในมือคุณ"), "เรียบง่าย • รวดเร็ว • ซิงก์ทุกอุปกรณ์"),
+        l if l.starts_with("ms") => ("PRODUKTIVITI 2026", format!("{title}\nCapai setiap matlamat"), "Ringkas • Pantas • Segerak semua peranti"),
+        l if l.starts_with("ar") => ("إنتاجية 2026", format!("{title}\nكل أهدافك في متناول يدك"), "بسيط • سريع • مزامنة سحابية فورية"),
+        l if l.starts_with("hi") => ("उत्पादकता 2026", format!("{title}\nहर लक्ष्य आपकी पहुँच में"), "सरल • तेज़ • सभी डिवाइस पर सिंक"),
+        l if l.starts_with("tr") => ("VERİMLİLİK 2026", format!("{title}\nTüm hedeflerin elinde"), "Sade • Hızlı • Her cihazda senkron"),
+        l if l.starts_with("nl") => ("PRODUCTIVITEIT", format!("{title}\nElke dag overzichtelijk"), "Simpel • Snel • Altijd gesynchroniseerd"),
+        l if l.starts_with("pl") => ("PRODUKTYWNOŚĆ", format!("{title}\nWszystkie cele pod ręką"), "Prosto • Szybko • Synchronizacja w chmurze"),
+        l if l.starts_with("uk") => ("ПРОДУКТИВНІСТЬ", format!("{title}\nУсі цілі під контролем"), "Просто • Швидко • Хмарна синхронізація"),
+        l if l.starts_with("sv") => ("PRODUKTIVITET", format!("{title}\nAlla mål nära till hands"), "Enkel • Snabb • Synkad överallt"),
+        _ => ("PRODUCTIVITY 2026", format!("{title}\nEvery goal in one workspace"), "Simple • Fast • Synced across devices"),
+    };
+    LocalizedBannerText {
+        badge: badge.to_string(),
+        headline,
+        tagline: tagline.to_string(),
     }
 }
