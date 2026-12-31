@@ -1,5 +1,19 @@
 use gpui_kit::{App, KeyBinding};
 
+#[cfg(target_os = "macos")]
+macro_rules! primary {
+    ($key:literal) => {
+        concat!("cmd-", $key)
+    };
+}
+
+#[cfg(not(target_os = "macos"))]
+macro_rules! primary {
+    ($key:literal) => {
+        concat!("ctrl-", $key)
+    };
+}
+
 gpui_kit::actions!(
     shipapp,
     [
@@ -27,24 +41,38 @@ gpui_kit::actions!(
     ]
 );
 
-pub fn bind_shortcuts(cx: &mut App) {
+pub fn build_keybindings() -> Vec<KeyBinding> {
     let ctx = Some("ShipApp");
-    cx.bind_keys([
-        KeyBinding::new("secondary-z", UndoAction, ctx),
-        KeyBinding::new("secondary-shift-z", RedoAction, ctx),
-        KeyBinding::new("secondary-y", RedoAction, ctx),
-        KeyBinding::new("secondary-s", SaveAction, ctx),
-        KeyBinding::new("secondary-shift-s", SaveAsAction, ctx),
-        KeyBinding::new("secondary-o", OpenAction, ctx),
-        KeyBinding::new("secondary-e", ExportAction, ctx),
-        KeyBinding::new("secondary-n", AddSlideAction, ctx),
-        KeyBinding::new("secondary-d", DuplicateSlideAction, ctx),
-        KeyBinding::new("secondary-1", TabScreenshotsAction, ctx),
-        KeyBinding::new("secondary-2", TabFeatureGraphicAction, ctx),
-        KeyBinding::new("secondary-3", TabAppIconAction, ctx),
-        KeyBinding::new("secondary-4", TabExportAction, ctx),
-        KeyBinding::new("secondary-=", ZoomInAction, ctx),
-        KeyBinding::new("secondary--", ZoomOutAction, ctx),
-        KeyBinding::new("secondary-0", ZoomResetAction, ctx),
-    ]);
+    vec![
+        KeyBinding::new(primary!("z"), UndoAction, ctx),
+        KeyBinding::new(primary!("shift-z"), RedoAction, ctx),
+        KeyBinding::new(primary!("y"), RedoAction, ctx),
+        KeyBinding::new(primary!("s"), SaveAction, ctx),
+        KeyBinding::new(primary!("shift-s"), SaveAsAction, ctx),
+        KeyBinding::new(primary!("o"), OpenAction, ctx),
+        KeyBinding::new(primary!("e"), ExportAction, ctx),
+        KeyBinding::new(primary!("n"), AddSlideAction, ctx),
+        KeyBinding::new(primary!("d"), DuplicateSlideAction, ctx),
+        KeyBinding::new(primary!("1"), TabScreenshotsAction, ctx),
+        KeyBinding::new(primary!("2"), TabFeatureGraphicAction, ctx),
+        KeyBinding::new(primary!("3"), TabAppIconAction, ctx),
+        KeyBinding::new(primary!("4"), TabExportAction, ctx),
+        KeyBinding::new(primary!("="), ZoomInAction, ctx),
+        KeyBinding::new(primary!("-"), ZoomOutAction, ctx),
+        KeyBinding::new(primary!("0"), ZoomResetAction, ctx),
+    ]
+}
+
+pub fn bind_shortcuts(cx: &mut App) {
+    cx.bind_keys(build_keybindings());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_keybindings_parse_without_panic() {
+        assert_eq!(build_keybindings().len(), 16);
+    }
 }

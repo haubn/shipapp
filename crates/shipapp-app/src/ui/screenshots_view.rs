@@ -8,7 +8,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, StyledImage, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use shipapp_core::{
-    BackgroundStyle, DeviceFrameStyle, DeviceKind, DeviceTarget, HexColor, SlideLayout, TextKey,
+    BackgroundStyle, DeviceFrameStyle, DeviceTarget, HexColor, SlideLayout, TextKey,
     built_in_templates, tr,
 };
 
@@ -500,19 +500,15 @@ fn render_center_stage(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         .iter()
         .map(|&tgt| {
             let active = tgt == target;
-            let icon = if tgt.kind() == DeviceKind::Tablet {
-                "icons/tablet.svg"
-            } else {
-                "icons/smartphone.svg"
-            };
             seg_item(
                 format!("pt-{tgt:?}"),
-                Some(icon),
+                None,
                 tgt.short_label(),
                 active,
                 dark,
                 cx,
             )
+            .px_2()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.preview_target = tgt;
                 this.schedule_render_all(cx);
@@ -578,8 +574,8 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
     };
 
     let aspect = target.width() as f32 / target.height() as f32;
-    let base_max_h = 600.0f32 * zoom;
-    let base_max_w = 580.0f32 * zoom;
+    let base_max_h = 540.0f32 * zoom;
+    let base_max_w = 560.0f32 * zoom;
     let (canvas_w, canvas_h) = {
         let w = base_max_h * aspect;
         if w <= base_max_w {
@@ -604,7 +600,6 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
     div()
         .id("editor-drop-stage")
         .size_full()
-        .relative()
         .flex()
         .flex_col()
         .drag_over::<ExternalPaths>(|s, _, _, _| {
@@ -624,14 +619,14 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
                 .child(
                     div()
                         .w_full()
-                        .min_h(px(660.0))
+                        .min_h_full()
                         .flex()
                         .flex_col()
                         .items_center()
                         .justify_center()
                         .gap_2p5()
-                        .p_5()
-                        .pb(px(68.0))
+                        .py_3()
+                        .px_5()
                         .child(
                             div()
                                 .flex()
@@ -690,13 +685,13 @@ fn render_editor_canvas(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> im
                         }),
                 ),
         )
-        // Floating Bottom Studio HUD Pill
+        // Dedicated Bottom Studio HUD Pill row (no overlap with canvas or hint)
         .child(
             div()
-                .absolute()
-                .bottom_3()
-                .left_0()
-                .right_0()
+                .flex_shrink_0()
+                .w_full()
+                .pt_1()
+                .pb_3()
                 .flex()
                 .justify_center()
                 .child(

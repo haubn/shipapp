@@ -438,13 +438,8 @@ pub fn render_feature_graphic_view(
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .relative()
                 .flex()
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .p_6()
                 .bg(canvas_well_bg(dark))
                 .drag_over::<ExternalPaths>(|s, _, _, _| {
                     s.border_2()
@@ -456,64 +451,76 @@ pub fn render_feature_graphic_view(
                 }))
                 .child(
                     div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
                         .flex()
+                        .flex_col()
                         .items_center()
-                        .gap_2()
+                        .justify_center()
+                        .gap_4()
+                        .p_5()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child("Google Play Feature Graphic"),
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Google Play Feature Graphic"),
+                                )
+                                .child(badge_tag(
+                                    "1024 × 500 px",
+                                    rgba(0x10b98128).into(),
+                                    rgb(0x34d399).into(),
+                                ))
+                                .child(badge_tag(
+                                    "PNG 24-bit • No Alpha",
+                                    rgba(0x38bdf828).into(),
+                                    rgb(0x38bdf8).into(),
+                                )),
                         )
-                        .child(badge_tag(
-                            "1024 × 500 px",
-                            rgba(0x10b98128).into(),
-                            rgb(0x34d399).into(),
-                        ))
-                        .child(badge_tag(
-                            "PNG 24-bit • No Alpha",
-                            rgba(0x38bdf828).into(),
-                            rgb(0x38bdf8).into(),
-                        )),
-                )
-                .child(
-                    div()
-                        .p_2()
-                        .rounded_2xl()
-                        .border_1()
-                        .border_color(if dark {
-                            rgba(0xffffff1a).into()
-                        } else {
-                            t.border
-                        })
-                        .shadow_xl()
                         .child(
                             div()
-                                .rounded_xl()
-                                .overflow_hidden()
-                                .child(view.render_canvas_image(
-                                    view.feature_graphic_preview.as_ref(),
-                                    800.0,
-                                    391.0,
+                                .p_2()
+                                .rounded_2xl()
+                                .border_1()
+                                .border_color(if dark {
+                                    rgba(0xffffff1a).into()
+                                } else {
+                                    t.border
+                                })
+                                .shadow_xl()
+                                .child(
+                                    div()
+                                        .rounded_xl()
+                                        .overflow_hidden()
+                                        .child(view.render_canvas_image(
+                                            view.feature_graphic_preview.as_ref(),
+                                            800.0,
+                                            391.0,
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(t.muted_foreground)
+                                .child(lang.pick(
+                                    "Đường đứt nét chỉ dùng căn bố cục — KHÔNG bao giờ xuất vào ảnh thành phẩm.",
+                                    "Dashed safe-zone guides are preview-only and NEVER baked into exported files.",
                                 )),
                         ),
                 )
+                // Dedicated bottom HUD pill row (no overlap with canvas note)
                 .child(
                     div()
-                        .text_size(px(11.0))
-                        .text_color(t.muted_foreground)
-                        .child(lang.pick(
-                            "Đường đứt nét chỉ dùng căn bố cục — KHÔNG bao giờ xuất vào ảnh thành phẩm.",
-                            "Dashed safe-zone guides are preview-only and NEVER baked into exported files.",
-                        )),
-                )
-                // Floating bottom HUD pill
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_3()
-                        .left_0()
-                        .right_0()
+                        .flex_shrink_0()
+                        .w_full()
+                        .pt_1()
+                        .pb_3()
                         .flex()
                         .justify_center()
                         .child(

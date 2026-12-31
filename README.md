@@ -1,8 +1,36 @@
 # ShipApp — Studio tạo bộ ảnh App Store & Google Play trên GPUI
 
+[![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
+
 **ShipApp** là ứng dụng desktop đa nền tảng (macOS / Linux / Windows) viết bằng Rust trên nền **GPUI 0.3 / GPUI Kit 1.2**, giúp nhà phát triển tạo trọn bộ ảnh chuẩn bị upload lên **Apple App Store Connect** và **Google Play Console** (cập nhật chuẩn kích thước 2026).
 
 > **English summary:** ShipApp is a cross-platform Rust desktop studio built with **GPUI / GPUI Kit** (plus a headless CLI) that generates complete App Store & Google Play store asset packs: marketing screenshots with vector device frames, Google Play Feature Graphic (`1024×500`), iOS/Android App Icon packs (`AppIcon.appiconset` + `res/mipmap-*`), multi-language localizations, `.shipapp.json` projects, automated compliance validation, Fastlane (`deliver`/`supply`) folder structures, and `.zip` archives.
+
+<p align="center">
+  <img src="docs/images/studio-screenshots.png" alt="ShipApp — Screenshot Studio trên GPUI" width="100%" />
+</p>
+
+## Giao diện Studio
+
+| Storefront Preview (App Store / Google Play) | Feature Graphic Studio (`1024 × 500`) |
+| :---: | :---: |
+| ![Storefront Preview](docs/images/studio-storefront.png) | ![Feature Graphic Studio](docs/images/studio-feature-graphic.png) |
+
+| App Icon Pack & Mockup thực tế | Export, Launch Readiness & Kiểm tra chuẩn Store |
+| :---: | :---: |
+| ![App Icon Pack](docs/images/studio-icon-pack.png) | ![Export & Launch Readiness](docs/images/studio-export.png) |
+
+## Ảnh mẫu xuất trực tiếp từ ShipApp
+
+### Bộ ảnh App Store — iPhone 6.3" (`1206 × 2622 px`)
+<p align="center">
+  <img src="docs/images/output-screenshots.png" alt="Bộ 4 ảnh App Store iPhone 6.3 xuất trực tiếp từ ShipApp" width="100%" />
+</p>
+
+### Google Play Feature Graphic (`1024 × 500 px`, tự ẩn đường lưới vùng an toàn)
+<p align="center">
+  <img src="docs/images/output-feature-graphic.png" alt="Google Play Feature Graphic 1024x500 xuất trực tiếp từ ShipApp" width="80%" />
+</p>
 
 ## Tính năng chính
 
