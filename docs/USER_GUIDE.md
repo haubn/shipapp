@@ -313,14 +313,29 @@ Fastlane directories generated automatically with `--layout both` (or `fastlane`
 
 ---
 
-## 11. Auto-Publishing with MCP Server (`shipapp-mcp`)
+## 11. MCP Configuration Tab (`Cmd/Ctrl+6`), Encrypted Vault & Auto-Publishing
 
-ShipApp ships a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **48 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
+ShipApp includes a dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) plus a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **48 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
 
-### Quick Verification
+### Configuring MCP Safely Inside ShipApp Studio
+1. Open the **`MCP`** tab (**`Cmd/Ctrl+6`**).
+2. **Encrypted Credential Vault (`AES-256-GCM`)**: enter a strong **Master Passphrase** (and confirm), then click **Save Encrypted** to store credentials in `~/.config/shipapp/mcp_vault.enc` (`PBKDF2-HMAC-SHA256`, 210k rounds, atomic `0600` write; removes any old plaintext `mcp_config.json`). Click **Lock & Wipe RAM** anytime to zeroize in-memory keys and passphrases.
+3. **Store Credentials**: configure **Google Play Console** (package name + `.json` or `.shipapp.enc` path, or click **Import into Vault**) and **Apple App Store Connect** (masked Issuer ID, Key ID, App ID + `.p8` or `.shipapp.enc` path, or **Import into Vault**). Embedded private keys are **refused** in unencrypted config files.
+4. **Standalone File Encryptor (`.shipapp.enc`)**: pick any `.json` or `.p8` key file in the left sidebar card to encrypt it with `AES-256-GCM` or decrypt it back to `0600`. `shipapp-mcp` decrypts `.shipapp.enc` files directly in memory when `SHIPAPP_VAULT_PASSPHRASE` is set.
+5. **Verify & Copy Client Config**: click **Verify Auth** to inspect redacted RSA/P-256 diagnostics, then choose `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code`, or `VS Code`, toggle **Vault Mode** or **File Paths**, and click **Copy Client Config** (never embeds secrets!).
+
+### Quick Verification & CLI Encryption
 ```bash
-# Safely validate Google Play & App Store Connect credentials (zero secrets printed)
-shipapp-mcp --check-auth
+# Safely validate Google Play, App Store Connect, and Vault status (zero secrets printed)
+shipapp mcp check-auth
+# or: shipapp-mcp --check-auth
+
+# Encrypt / decrypt standalone credential files (reads SHIPAPP_VAULT_PASSPHRASE)
+shipapp mcp encrypt-file ./play-service-account.json
+shipapp mcp decrypt-file ./play-service-account.json.shipapp.enc --out ./play-sa.json
+
+# Print a secret-free client config snippet
+shipapp mcp client-config --client antigravity --vault-mode
 
 # Start MCP stdio server
 shipapp-mcp
@@ -328,7 +343,7 @@ shipapp-mcp
 ```
 
 ### Safe Publishing Workflow
-1. Configure your Google Play Service Account JSON (`GOOGLE_PLAY_SERVICE_ACCOUNT_PATH`) and Apple App Store Connect `.p8` key (`APPLE_ASC_ISSUER_ID`, `APPLE_ASC_KEY_ID`, `APPLE_ASC_PRIVATE_KEY_PATH`).
+1. Unlock your encrypted vault via `SHIPAPP_VAULT_PASSPHRASE` (or configure `GOOGLE_PLAY_SERVICE_ACCOUNT_PATH` and Apple `.p8` env vars).
 2. Add `shipapp-mcp` to your MCP client config (see exact JSON snippets in [MCP Server Reference](MCP.md)).
 3. Always run **dry-run first** (`dry_run=true`, default): review generated titles, keywords, descriptions, image dimensions, and planned API calls.
 4. Run live upload only when ready (`dry_run=false` or CLI `--live`). Google Play edits stay uncommitted by default (`commit_google_play=false` / omit `--commit-play`), and Apple App Review submissions remain draft (`confirm_submit=false`) until you explicitly confirm.

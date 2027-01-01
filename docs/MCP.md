@@ -12,7 +12,33 @@ You can run it either as the standalone binary `shipapp-mcp` (packaged alongside
 
 ## 1. Credentials Setup
 
-Run `shipapp-mcp --check-auth` (or call the `store_auth_status` MCP tool) at any time to verify configuration and private key parsing. **Private keys, JWTs, and access tokens are never logged or returned.**
+Run `shipapp-mcp --check-auth` (or `shipapp mcp check-auth`, or call `store_auth_status`) at any time to verify configuration and private key parsing. **Private keys, JWTs, access tokens, and vault passphrases are never logged or returned.**
+
+### ShipApp Studio MCP Tab (`Cmd/Ctrl+6`) & Encrypted Credential Vault (`AES-256-GCM`)
+
+ShipApp Studio includes a dedicated **`MCP`** tab (**`Cmd/Ctrl+6`**) to manage store credentials safely without editing JSON files manually:
+
+- **Encrypted Vault (`~/.config/shipapp/mcp_vault.enc`)**: encrypts embedded Google Play Service Account JSON and Apple `.p8` PEM keys with **`AES-256-GCM`** + **`PBKDF2-HMAC-SHA256`** (`210,000` rounds, random 16-byte salt & 12-byte nonce, AAD-bound header, atomic `0600` writes). Saving an encrypted vault automatically removes any leftover plaintext `mcp_config.json`.
+- **Plain Paths Mode (`~/.config/shipapp/mcp_config.json`)**: stores only file paths and non-secret IDs (`0600`). Embedded private keys are **refused** in unencrypted config files.
+- **Passphrase Environment Variables**: set `SHIPAPP_VAULT_PASSPHRASE` (or `SHIPAPP_VAULT_PASSPHRASE_FILE`) when running `shipapp-mcp` / `shipapp mcp` headless so encrypted vaults and `.shipapp.enc` files decrypt strictly in memory. Explicit `GOOGLE_PLAY_*` / `APPLE_ASC_*` env vars always override saved vault defaults.
+- **Transparent `.shipapp.enc` File Encryption**: encrypt standalone `.json` or `.p8` key files via the Studio **Credential File Encryptor** card or CLI:
+
+```bash
+# Encrypt a credential file with AES-256-GCM (reads passphrase from SHIPAPP_VAULT_PASSPHRASE)
+shipapp mcp encrypt-file ./play-service-account.json
+# -> creates ./play-service-account.json.shipapp.enc (mode 0600)
+
+# Decrypt back to a 0600 file when needed
+shipapp mcp decrypt-file ./play-service-account.json.shipapp.enc --out ./play-sa.json
+
+# Print a secret-free client config snippet (antigravity | cursor | claude_desktop | claude_code | vscode)
+shipapp mcp client-config --client antigravity --vault-mode
+
+# Verify vault & store key validity (zero secrets printed)
+shipapp mcp check-auth
+```
+
+- **Lock & Wipe RAM**: clicking **Lock & Wipe RAM** in the `MCP` tab volatile-zeroizes in-memory passphrases and embedded keys immediately.
 
 ### Google Play Console (Android Publisher API v3)
 

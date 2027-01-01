@@ -133,6 +133,34 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                 this.active_tab = ActiveTab::AiStudio;
                 cx.notify();
             })),
+        )
+        .child(
+            seg_item(
+                "nav-mcp",
+                Some("icons/plug.svg"),
+                lang.pick("MCP", "MCP"),
+                view.active_tab == ActiveTab::McpConfig,
+                dark,
+                cx,
+            )
+            .when(
+                view.is_mcp_any_store_ready()
+                    || view.mcp_vault_status == shipapp_mcp::VaultStatusKind::EncryptedLocked,
+                |d| {
+                    d.child(div().size(px(6.0)).rounded_full().bg(
+                        if view.is_mcp_any_store_ready() {
+                            rgb(0x10b981)
+                        } else {
+                            rgb(0xf59e0b)
+                        },
+                    ))
+                },
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_tab = ActiveTab::McpConfig;
+                this.refresh_mcp_auth_status(cx);
+                cx.notify();
+            })),
         );
 
     let active_locale = view.project.active_locale.clone();

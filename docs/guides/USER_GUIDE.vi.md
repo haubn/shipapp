@@ -313,14 +313,29 @@ Các thư mục Fastlane được tạo tự động khi dùng `--layout both` (
 
 ---
 
-## 11. Tự động xuất bản với máy chủ MCP (`shipapp-mcp`)
+## 11. Tab cấu hình MCP (`Cmd/Ctrl+6`), Vault mã hóa & tự động xuất bản
 
-ShipApp đi kèm máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **48 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
+ShipApp cung cấp tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) cùng máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **48 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
 
-### Kiểm tra nhanh
+### Cấu hình MCP an toàn ngay trong ShipApp Studio
+1. Mở tab **`MCP`** (**`Cmd/Ctrl+6`**).
+2. **Vault mã hóa (`AES-256-GCM`)**: nhập **Master Passphrase** đủ mạnh (kèm xác nhận) rồi nhấn **Lưu Vault mã hóa** để lưu vào `~/.config/shipapp/mcp_vault.enc` (`PBKDF2-HMAC-SHA256`, 210k vòng, ghi nguyên tử quyền `0600` và tự xóa file thường `mcp_config.json`). Nhấn **Khóa & xóa RAM** bất cứ lúc nào để xóa sạch mật khẩu và khóa trong bộ nhớ.
+3. **Khóa Store**: cấu hình **Google Play Console** (package name + file `.json` hoặc `.shipapp.enc`, hoặc nhấn **Nạp vào Vault**) và **Apple App Store Connect** (Issuer ID được che, Key ID, App ID + file `.p8` hoặc `.shipapp.enc`, hoặc **Nạp vào Vault**). Private key nhúng bị **từ chối** khi lưu không mã hóa.
+4. **Mã hóa file độc lập (`.shipapp.enc`)**: chọn bất kỳ file `.json` hoặc `.p8` nào ở cột trái để mã hóa `AES-256-GCM` hoặc giải mã về file `0600`. `shipapp-mcp` tự giải mã `.shipapp.enc` trực tiếp trong RAM khi có `SHIPAPP_VAULT_PASSPHRASE`.
+5. **Kiểm tra & Copy cấu hình Client**: nhấn **Kiểm tra Auth** để xem chẩn đoán khóa RSA/P-256 (không lộ secret), chọn `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code` hoặc `VS Code`, bật chế độ **Dùng Vault** hoặc **Đường dẫn file** rồi nhấn **Copy cấu hình Client** (tuyệt đối không nhúng secret).
+
+### Kiểm tra nhanh & mã hóa qua CLI
 ```bash
-# Safely validate Google Play & App Store Connect credentials (zero secrets printed)
-shipapp-mcp --check-auth
+# Safely validate Google Play, App Store Connect, and Vault status (zero secrets printed)
+shipapp mcp check-auth
+# or: shipapp-mcp --check-auth
+
+# Encrypt / decrypt standalone credential files (reads SHIPAPP_VAULT_PASSPHRASE)
+shipapp mcp encrypt-file ./play-service-account.json
+shipapp mcp decrypt-file ./play-service-account.json.shipapp.enc --out ./play-sa.json
+
+# Print a secret-free client config snippet
+shipapp mcp client-config --client antigravity --vault-mode
 
 # Start MCP stdio server
 shipapp-mcp
@@ -328,7 +343,7 @@ shipapp-mcp
 ```
 
 ### Quy trình xuất bản an toàn
-1. Cấu hình tệp JSON tài khoản dịch vụ Google Play (`GOOGLE_PLAY_SERVICE_ACCOUNT_PATH`) và khóa `.p8` của Apple App Store Connect (`APPLE_ASC_ISSUER_ID`, `APPLE_ASC_KEY_ID`, `APPLE_ASC_PRIVATE_KEY_PATH`).
+1. Mở khóa Vault qua `SHIPAPP_VAULT_PASSPHRASE` (hoặc cấu hình biến môi trường `GOOGLE_PLAY_SERVICE_ACCOUNT_PATH` và `.p8` của Apple).
 2. Thêm `shipapp-mcp` vào cấu hình MCP client của bạn (xem các đoạn JSON mẫu chính xác tại [Tài liệu máy chủ MCP](../MCP.md)).
 3. Luôn chạy **dry-run trước** (`dry_run=true`, mặc định): xem lại tiêu đề, từ khóa, mô tả, kích thước ảnh và các lệnh gọi API dự kiến.
 4. Chỉ chạy tải lên trực tiếp khi đã sẵn sàng (`dry_run=false` hoặc cờ CLI `--live`). Các bản chỉnh sửa Google Play mặc định chưa được commit (`commit_google_play=false` / bỏ qua `--commit-play`), và yêu cầu gửi duyệt Apple App Review giữ ở trạng thái nháp (`confirm_submit=false`) cho đến khi bạn xác nhận rõ ràng.

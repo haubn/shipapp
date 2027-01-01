@@ -64,12 +64,58 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         play_frameless: bool,
     },
-    /// Run the MCP (Model Context Protocol) stdio server for Google Play Console & Apple App Store Connect
-    Mcp,
+    /// Run the MCP (Model Context Protocol) stdio server or manage the encrypted MCP vault
+    Mcp {
+        #[command(subcommand)]
+        action: Option<McpCommands>,
+    },
     /// Multi-provider AI utilities (ASO copy, 32-locale translation, design suggestion, image generation)
     Ai {
         #[command(subcommand)]
         action: Box<AiCommands>,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommands {
+    /// Validate Google Play, App Store Connect, and encrypted vault status (no secrets printed)
+    CheckAuth,
+    /// Encrypt a credential file (e.g. Play service account JSON or Apple .p8) with AES-256-GCM
+    EncryptFile {
+        /// Source plaintext file path
+        src: PathBuf,
+        /// Destination encrypted file path (defaults to <src>.shipapp.enc)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Environment variable containing the master passphrase
+        #[arg(long, default_value = "SHIPAPP_VAULT_PASSPHRASE")]
+        passphrase_env: String,
+        /// Optional path to a file containing the master passphrase
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
+    },
+    /// Decrypt a .shipapp.enc credential file to a 0600 file
+    DecryptFile {
+        /// Source .shipapp.enc encrypted file path
+        src: PathBuf,
+        /// Destination plaintext file path (written with 0600 permissions on Unix)
+        #[arg(long)]
+        out: PathBuf,
+        /// Environment variable containing the master passphrase
+        #[arg(long, default_value = "SHIPAPP_VAULT_PASSPHRASE")]
+        passphrase_env: String,
+        /// Optional path to a file containing the master passphrase
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
+    },
+    /// Print a secret-free MCP client configuration snippet
+    ClientConfig {
+        /// Target client: antigravity | cursor | claude_desktop | claude_code | vscode
+        #[arg(long, default_value = "antigravity")]
+        client: String,
+        /// Emit encrypted-vault mode (SHIPAPP_VAULT_PASSPHRASE placeholder) instead of file paths
+        #[arg(long, default_value_t = false)]
+        vault_mode: bool,
     },
 }
 
@@ -527,10 +573,110 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Some(Commands::Mcp) => shipapp_mcp::run_stdio_blocking(),
+        Some(Commands::Mcp { action }) => match action {
+            None => shipapp_mcp::run_stdio_blocking(),
+            Some(cmd) => run_mcp_cli(cmd),
+        },
         Some(Commands::Ai { action }) => run_ai_cli(*action),
         None => {
             launch_gui();
+            Ok(())
+        }
+    }
+}
+
+fn resolve_cli_passphrase(
+    passphrase_env: &str,
+    passphrase_file: Option<&std::path::Path>,
+) -> Result<String> {
+    if let Some(path) = passphrase_file {
+        let raw = std::fs::read_to_string(path).map_err(|e| {
+            anyhow::anyhow!("Failed to read passphrase file {}: {e}", path.display())
+        })?;
+        let trimmed = raw.trim_end_matches(&['\r', '\n'][..]).to_string();
+        if trimmed.is_empty() {
+            anyhow::bail!("Passphrase file {} is empty", path.display());
+        }
+        return Ok(trimmed);
+    }
+    if let Ok(val) = std::env::var(passphrase_env)
+        && !val.is_empty()
+    {
+        return Ok(val);
+    }
+    anyhow::bail!(
+        "Missing master passphrase. Set environment variable {passphrase_env} or pass --passphrase-file <PATH>."
+    )
+}
+
+fn run_mcp_cli(action: McpCommands) -> Result<()> {
+    match action {
+        McpCommands::CheckAuth => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&shipapp_mcp::check_auth_json())?
+            );
+            Ok(())
+        }
+        McpCommands::EncryptFile {
+            src,
+            out,
+            passphrase_env,
+            passphrase_file,
+        } => {
+            let mut pass = resolve_cli_passphrase(&passphrase_env, passphrase_file.as_deref())?;
+            let dst = out.unwrap_or_else(|| {
+                let mut p = src.as_os_str().to_os_string();
+                p.push(shipapp_mcp::ENCRYPTED_FILE_EXT);
+                PathBuf::from(p)
+            });
+            let res = shipapp_mcp::encrypt_file(&src, &dst, &pass);
+            shipapp_mcp::vault::zeroize_string(&mut pass);
+            res?;
+            println!(
+                "Encrypted {} → {} (AES-256-GCM, mode 0600)",
+                src.display(),
+                dst.display()
+            );
+            Ok(())
+        }
+        McpCommands::DecryptFile {
+            src,
+            out,
+            passphrase_env,
+            passphrase_file,
+        } => {
+            let mut pass = resolve_cli_passphrase(&passphrase_env, passphrase_file.as_deref())?;
+            let res = shipapp_mcp::decrypt_file(&src, &out, &pass);
+            shipapp_mcp::vault::zeroize_string(&mut pass);
+            res?;
+            println!(
+                "Decrypted {} → {} (mode 0600)",
+                src.display(),
+                out.display()
+            );
+            Ok(())
+        }
+        McpCommands::ClientConfig { client, vault_mode } => {
+            let kind = shipapp_mcp::McpClientKind::from_code(&client).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Unknown client '{client}'. Expected one of: antigravity, cursor, claude_desktop, claude_code, vscode"
+                )
+            })?;
+            let loaded = shipapp_mcp::load_mcp_profile(
+                shipapp_mcp::config::resolve_vault_passphrase_from_env().as_deref(),
+            );
+            let (cmd, args) = shipapp_mcp::detect_mcp_binary_command();
+            println!(
+                "{}",
+                shipapp_mcp::generate_client_config_snippet(
+                    kind,
+                    &cmd,
+                    &args,
+                    &loaded.profile,
+                    vault_mode,
+                )
+            );
             Ok(())
         }
     }

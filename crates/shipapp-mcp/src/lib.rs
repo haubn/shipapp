@@ -5,17 +5,27 @@ pub mod config;
 pub mod google_play;
 pub mod protocol;
 pub mod server;
+pub mod vault;
 
 use anyhow::Result;
 use std::sync::Arc;
 use tokio::io::BufReader;
 
 pub use app_store::AppStoreConnectClient;
-pub use config::{AppStoreConnectConfig, GooglePlayConfig, StoreConfig};
+pub use config::{
+    AppStoreConnectConfig, GooglePlayConfig, LoadedMcpProfile, McpClientKind, McpProfileConfig,
+    StoreConfig, VaultStatusKind, delete_saved_mcp_configs, detect_mcp_binary_command,
+    generate_client_config_snippet, load_mcp_profile, mcp_config_dir, mcp_plain_config_path,
+    mcp_vault_path, save_mcp_profile_encrypted, save_mcp_profile_plain_paths,
+};
 pub use google_play::GooglePlayClient;
 pub use server::{McpServer, serve_stdio};
+pub use vault::{
+    ENCRYPTED_FILE_EXT, PassphraseStrength, ShipAppEncryptedEnvelope, decrypt_file, encrypt_file,
+    evaluate_passphrase_strength, is_encrypted_envelope_bytes,
+};
 
-/// Checks configured store credentials from environment variables and returns safe JSON diagnostics.
+/// Checks configured store credentials from local vault and environment variables, returning safe JSON diagnostics.
 pub fn check_auth_json() -> serde_json::Value {
     StoreConfig::from_env().auth_status_json()
 }

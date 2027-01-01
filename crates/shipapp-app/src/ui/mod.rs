@@ -25,7 +25,7 @@ use std::time::Duration;
 use crate::actions::{
     AddSlideAction, DuplicateSlideAction, ExportAction, NewAction, NextSlideAction, OpenAction,
     PrevSlideAction, RedoAction, SaveAction, SaveAsAction, TabAiStudioAction, TabAppIconAction,
-    TabExportAction, TabFeatureGraphicAction, TabScreenshotsAction, ToggleLangAction,
+    TabExportAction, TabFeatureGraphicAction, TabMcpAction, TabScreenshotsAction, ToggleLangAction,
     ToggleStorefrontAction, ToggleThemeAction, UndoAction, ZoomInAction, ZoomOutAction,
     ZoomResetAction,
 };
@@ -46,6 +46,7 @@ pub mod header;
 pub mod helpers;
 pub mod icon_view;
 pub mod layers_inspector;
+pub mod mcp_view;
 pub mod screenshots_view;
 pub mod status_bar;
 pub mod templates_gallery;
@@ -57,6 +58,7 @@ pub enum ActiveTab {
     AppIcon,
     Export,
     AiStudio,
+    McpConfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -198,6 +200,20 @@ pub struct ShipAppView {
     pub ai_gateway_error: Option<String>,
     pub ai_last_route_info: Option<String>,
 
+    // MCP & Encrypted Vault state
+    pub mcp_profile: shipapp_mcp::McpProfileConfig,
+    pub mcp_vault_status: shipapp_mcp::VaultStatusKind,
+    pub mcp_vault_passphrase: Option<String>,
+    pub mcp_vault_path: Option<PathBuf>,
+    pub mcp_auth_snapshot: serde_json::Value,
+    pub mcp_status_message: Option<String>,
+    pub mcp_error: Option<String>,
+    pub mcp_selected_client: shipapp_mcp::McpClientKind,
+    pub mcp_snippet_use_vault: bool,
+    pub mcp_encrypt_source_path: Option<PathBuf>,
+    pub mcp_binary_cmd: String,
+    pub mcp_binary_args: Vec<String>,
+
     // Guard against recursive programmatic updates
     pub syncing_inputs: bool,
     _subscriptions: Vec<Subscription>,
@@ -250,6 +266,18 @@ pub struct ShipAppView {
     pub ai_combo_name_input: Entity<InputState>,
     pub ai_gw_port_input: Entity<InputState>,
     pub ai_gw_key_input: Entity<InputState>,
+    pub mcp_vault_pass_input: Entity<InputState>,
+    pub mcp_vault_pass_confirm_input: Entity<InputState>,
+    pub mcp_file_pass_input: Entity<InputState>,
+    pub mcp_gp_pkg_input: Entity<InputState>,
+    pub mcp_gp_sa_path_input: Entity<InputState>,
+    pub mcp_gp_base_url_input: Entity<InputState>,
+    pub mcp_apple_issuer_input: Entity<InputState>,
+    pub mcp_apple_key_id_input: Entity<InputState>,
+    pub mcp_apple_key_path_input: Entity<InputState>,
+    pub mcp_apple_app_id_input: Entity<InputState>,
+    pub mcp_apple_base_url_input: Entity<InputState>,
+    pub mcp_binary_path_input: Entity<InputState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -436,6 +464,43 @@ impl ShipAppView {
         let ai_combo_name_input = mk_input(window, cx, "Free Fast Pool");
         let ai_gw_port_input = mk_input(window, cx, "8787");
         let ai_gw_key_input = mk_input(window, cx, "shipapp-gw-…");
+        let mk_masked_input = |window: &mut Window, cx: &mut Context<Self>, placeholder: &str| {
+            let ph = placeholder.to_string();
+            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(ph))
+        };
+        let mcp_vault_pass_input = mk_masked_input(
+            window,
+            cx,
+            initial_lang.pick("Nhập Master Passphrase…", "Enter Master Passphrase…"),
+        );
+        let mcp_vault_pass_confirm_input = mk_masked_input(
+            window,
+            cx,
+            initial_lang.pick("Nhập lại Master Passphrase…", "Confirm Master Passphrase…"),
+        );
+        let mcp_file_pass_input = mk_masked_input(
+            window,
+            cx,
+            initial_lang.pick("Tùy chọn (mặc định dùng Vault)…", "Optional (defaults to Vault)…"),
+        );
+        let mcp_gp_pkg_input = mk_input(window, cx, "com.example.app");
+        let mcp_gp_sa_path_input = mk_input(window, cx, "/path/to/play-service-account.json");
+        let mcp_gp_base_url_input = mk_input(
+            window,
+            cx,
+            shipapp_mcp::config::DEFAULT_GOOGLE_PLAY_API_BASE_URL,
+        );
+        let mcp_apple_issuer_input =
+            mk_masked_input(window, cx, "00000000-0000-0000-0000-000000000000");
+        let mcp_apple_key_id_input = mk_input(window, cx, "ABC123DEF4");
+        let mcp_apple_key_path_input = mk_input(window, cx, "/path/to/AuthKey_XXXXXXXXXX.p8");
+        let mcp_apple_app_id_input = mk_input(window, cx, "1234567890");
+        let mcp_apple_base_url_input = mk_input(
+            window,
+            cx,
+            shipapp_mcp::config::DEFAULT_APPLE_ASC_API_BASE_URL,
+        );
+        let mcp_binary_path_input = mk_input(window, cx, "shipapp-mcp");
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -945,9 +1010,35 @@ impl ShipAppView {
         subscriptions.push(sub_input(&ai_image_model_input, cx, |this, val, _| {
             this.ai_config.image_model = val;
         }));
+        subscriptions.push(sub_input(&mcp_vault_pass_input, cx, |_this, _val, cx| {
+            cx.notify();
+        }));
 
         let built_in = built_in_templates();
         let user_tpls = load_user_templates();
+        let env_vault_pass = shipapp_mcp::config::resolve_vault_passphrase_from_env();
+        let loaded_mcp = shipapp_mcp::load_mcp_profile(env_vault_pass.as_deref());
+        let (mcp_binary_cmd, mcp_binary_args) = shipapp_mcp::detect_mcp_binary_command();
+        let mcp_initial_use_vault = matches!(
+            loaded_mcp.status,
+            shipapp_mcp::VaultStatusKind::EncryptedLocked
+                | shipapp_mcp::VaultStatusKind::EncryptedUnlocked
+                | shipapp_mcp::VaultStatusKind::InvalidPassphrase
+        );
+        let mcp_initial_pass = if loaded_mcp.status == shipapp_mcp::VaultStatusKind::EncryptedUnlocked
+        {
+            env_vault_pass
+        } else {
+            None
+        };
+        let mut mcp_initial_cfg = shipapp_mcp::StoreConfig::from_profile(
+            &loaded_mcp.profile,
+            mcp_initial_pass.clone(),
+            loaded_mcp.status,
+        );
+        mcp_initial_cfg.vault_error = loaded_mcp.error.clone();
+        mcp_initial_cfg.vault_path = loaded_mcp.vault_path.clone();
+        let mcp_auth_snapshot = mcp_initial_cfg.auth_status_json();
 
         let (initial_tab, initial_stage) = match std::env::var("SHIPAPP_INITIAL_VIEW")
             .ok()
@@ -960,6 +1051,7 @@ impl ShipAppView {
             Some("icon") => (ActiveTab::AppIcon, StageMode::Editor),
             Some("export") => (ActiveTab::Export, StageMode::Editor),
             Some("ai") => (ActiveTab::AiStudio, StageMode::Editor),
+            Some("mcp") => (ActiveTab::McpConfig, StageMode::Editor),
             _ => (ActiveTab::Screenshots, StageMode::Editor),
         };
 
@@ -1034,6 +1126,18 @@ impl ShipAppView {
             ai_gateway_handle: None,
             ai_gateway_error: None,
             ai_last_route_info: None,
+            mcp_profile: loaded_mcp.profile,
+            mcp_vault_status: loaded_mcp.status,
+            mcp_vault_passphrase: mcp_initial_pass,
+            mcp_vault_path: loaded_mcp.vault_path,
+            mcp_auth_snapshot,
+            mcp_status_message: None,
+            mcp_error: loaded_mcp.error,
+            mcp_selected_client: shipapp_mcp::McpClientKind::Antigravity,
+            mcp_snippet_use_vault: mcp_initial_use_vault,
+            mcp_encrypt_source_path: None,
+            mcp_binary_cmd,
+            mcp_binary_args,
             syncing_inputs: false,
             _subscriptions: subscriptions,
             app_name_input,
@@ -1083,6 +1187,18 @@ impl ShipAppView {
             ai_combo_name_input,
             ai_gw_port_input,
             ai_gw_key_input,
+            mcp_vault_pass_input,
+            mcp_vault_pass_confirm_input,
+            mcp_file_pass_input,
+            mcp_gp_pkg_input,
+            mcp_gp_sa_path_input,
+            mcp_gp_base_url_input,
+            mcp_apple_issuer_input,
+            mcp_apple_key_id_input,
+            mcp_apple_key_path_input,
+            mcp_apple_app_id_input,
+            mcp_apple_base_url_input,
+            mcp_binary_path_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -1111,6 +1227,7 @@ impl ShipAppView {
         view.sync_controls_from_model(window, cx);
         view.sync_ai_inputs(window, cx);
         view.sync_ai_router_inputs(window, cx);
+        view.sync_mcp_inputs_from_profile(window, cx);
         shipapp_ai::global_router().update_config(view.ai_config.clone());
         if view.ai_config.gateway.enabled {
             match shipapp_ai::start_gateway_background(view.ai_config.clone()) {
@@ -3257,6 +3374,7 @@ impl Render for ShipAppView {
             ActiveTab::AppIcon => icon_view::render_icon_view(self, cx).into_any_element(),
             ActiveTab::Export => export_view::render_export_view(self, cx).into_any_element(),
             ActiveTab::AiStudio => ai_view::render_ai_view(self, cx).into_any_element(),
+            ActiveTab::McpConfig => mcp_view::render_mcp_view(self, cx).into_any_element(),
         };
 
         div()
@@ -3327,6 +3445,11 @@ impl Render for ShipAppView {
             }))
             .on_action(cx.listener(|this, _: &TabAiStudioAction, _, cx| {
                 this.active_tab = ActiveTab::AiStudio;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TabMcpAction, _, cx| {
+                this.active_tab = ActiveTab::McpConfig;
+                this.refresh_mcp_auth_status(cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ZoomInAction, _, cx| {

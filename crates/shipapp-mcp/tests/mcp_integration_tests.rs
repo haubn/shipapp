@@ -388,6 +388,7 @@ fn google_play_mock_end_to_end_caches_token_and_uploads_media() {
         },
         app_store: AppStoreConnectConfig::default(),
         ai: shipapp_ai::AiConfig::default(),
+        ..Default::default()
     });
 
     let (edit, err) = call_tool_json(&server, 1, "gplay_create_edit", json!({})).await;
@@ -582,6 +583,7 @@ fn app_store_mock_end_to_end_verifies_3step_upload_and_no_bearer_on_presigned() 
             ..Default::default()
         },
         ai: shipapp_ai::AiConfig::default(),
+        ..Default::default()
     });
 
     let (_, err) = call_tool_json(&server, 1, "appstore_list_apps", json!({ "limit": 10 })).await;
@@ -1064,6 +1066,7 @@ fn mcp_ai_autopublish_end_to_end_updates_google_play_and_app_store() {
                 ..Default::default()
             },
             ai,
+            ..Default::default()
         });
 
         // 1. Dry-run must NOT mutate the project or hit store write APIs
@@ -1136,4 +1139,171 @@ fn mcp_ai_autopublish_end_to_end_updates_google_play_and_app_store() {
         let _ = std::fs::remove_dir_all(&tmp);
     });
 }
+
+#[test]
+fn mcp_encrypted_vault_transparent_enc_files_and_client_snippets() {
+    use shipapp_mcp::config::{
+        McpClientKind, McpProfileConfig, VaultStatusKind, generate_client_config_snippet,
+        load_mcp_profile_from_paths, save_mcp_profile_encrypted_to,
+        save_mcp_profile_plain_paths_to,
+    };
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("shipapp_mcp_vault_it_{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let vault_path = dir.join("mcp_vault.enc");
+    let plain_path = dir.join("mcp_config.json");
+    std::fs::write(&plain_path, "{}").unwrap();
+
+    let rsa_pem = synthetic_google_rsa_pem();
+    let sa_json = serde_json::to_string(&GoogleServiceAccount {
+        client_email: "vault-bot@example.iam.gserviceaccount.com".to_string(),
+        private_key: rsa_pem,
+        token_uri: None,
+        project_id: Some("vault-proj".to_string()),
+    })
+    .unwrap();
+    let apple_pem = synthetic_apple_p8_without_pubkey().1;
+    let pass = "UltraStrong!Vault2027";
+    let issuer_id = "abcdef12-3456-7890-abcd-ef1234567890";
+
+    let profile = McpProfileConfig {
+        google_play_service_account_json: Some(sa_json.clone()),
+        google_play_default_package_name: Some("com.shipapp.vault".to_string()),
+        apple_issuer_id: Some(issuer_id.to_string()),
+        apple_key_id: Some("KEY9998887".to_string()),
+        apple_private_key_pem: Some(apple_pem.clone()),
+        apple_default_app_id: Some("987654321".to_string()),
+        ..Default::default()
+    };
+
+    // 1. Plain config MUST refuse embedded private keys
+    assert!(save_mcp_profile_plain_paths_to(&plain_path, &profile).is_err());
+
+    // 2. Saving encrypted vault removes stale plain config and hides all secrets on disk
+    save_mcp_profile_encrypted_to(&vault_path, Some(&plain_path), &profile, pass).unwrap();
+    assert!(vault_path.is_file());
+    assert!(!plain_path.exists(), "plain config must be removed after saving encrypted vault");
+
+    let on_disk = std::fs::read_to_string(&vault_path).unwrap();
+    assert!(!on_disk.contains("vault-bot@example.iam.gserviceaccount.com"));
+    assert!(!on_disk.contains("BEGIN PRIVATE KEY"));
+    assert!(!on_disk.contains(issuer_id));
+    assert!(!on_disk.contains(pass));
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&vault_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // 3. Load locked (no passphrase), wrong passphrase, and valid passphrase
+    let locked = load_mcp_profile_from_paths(Some(&vault_path), Some(&plain_path), None);
+    assert_eq!(locked.status, VaultStatusKind::EncryptedLocked);
+    assert!(!locked.profile.has_embedded_secrets());
+
+    let wrong = load_mcp_profile_from_paths(Some(&vault_path), Some(&plain_path), Some("wrong!"));
+    assert_eq!(wrong.status, VaultStatusKind::InvalidPassphrase);
+    assert!(!wrong.profile.has_embedded_secrets());
+
+    let unlocked = load_mcp_profile_from_paths(Some(&vault_path), Some(&plain_path), Some(pass));
+    assert_eq!(unlocked.status, VaultStatusKind::EncryptedUnlocked);
+    assert!(unlocked.profile.has_embedded_secrets());
+
+    // 4. Diagnostics & Debug must verify both RSA & P-256 keys without leaking secrets
+    let cfg = StoreConfig::from_profile(&unlocked.profile, Some(pass.to_string()), unlocked.status);
+    let diag = cfg.auth_status_json();
+    assert_eq!(diag["google_play"]["key_valid"], true);
+    assert_eq!(diag["app_store_connect"]["key_valid"], true);
+    assert_eq!(diag["vault"]["encrypted"], true);
+    assert_eq!(diag["vault"]["locked"], false);
+    assert_eq!(diag["vault"]["cipher"], "AES-256-GCM");
+
+    let diag_str = diag.to_string();
+    let dbg_str = format!("{cfg:?} {:?}", unlocked.profile);
+    for forbidden in ["BEGIN PRIVATE KEY", issuer_id, pass] {
+        assert!(!diag_str.contains(forbidden), "diag leaked {forbidden}");
+        assert!(!dbg_str.contains(forbidden), "Debug leaked {forbidden}");
+    }
+
+    // 5. Transparent .shipapp.enc file reading for both Google Play & Apple keys
+    let sa_plain = dir.join("sa.json");
+    let sa_enc = dir.join("sa.json.shipapp.enc");
+    let p8_plain = dir.join("AuthKey.p8");
+    let p8_enc = dir.join("AuthKey.p8.shipapp.enc");
+    std::fs::write(&sa_plain, &sa_json).unwrap();
+    std::fs::write(&p8_plain, &apple_pem).unwrap();
+    shipapp_mcp::encrypt_file(&sa_plain, &sa_enc, pass).unwrap();
+    shipapp_mcp::encrypt_file(&p8_plain, &p8_enc, pass).unwrap();
+
+    let gp_locked = GooglePlayConfig {
+        service_account_path: Some(sa_enc.clone()),
+        vault_passphrase: None,
+        ..Default::default()
+    };
+    assert!(gp_locked.load_service_account().is_err());
+
+    let gp_unlocked = GooglePlayConfig {
+        service_account_path: Some(sa_enc),
+        vault_passphrase: Some(pass.to_string()),
+        ..Default::default()
+    };
+    assert_eq!(gp_unlocked.status_json()["key_valid"], true);
+    assert_eq!(gp_unlocked.status_json()["key_file_encrypted"], true);
+
+    let asc_locked = AppStoreConnectConfig {
+        issuer_id: Some(issuer_id.to_string()),
+        key_id: Some("KEY9998887".to_string()),
+        private_key_path: Some(p8_enc.clone()),
+        vault_passphrase: None,
+        ..Default::default()
+    };
+    assert!(asc_locked.load_private_key_pem().is_err());
+
+    let asc_unlocked = AppStoreConnectConfig {
+        issuer_id: Some(issuer_id.to_string()),
+        key_id: Some("KEY9998887".to_string()),
+        private_key_path: Some(p8_enc),
+        vault_passphrase: Some(pass.to_string()),
+        ..Default::default()
+    };
+    assert_eq!(asc_unlocked.status_json()["key_valid"], true);
+    assert_eq!(asc_unlocked.status_json()["key_file_encrypted"], true);
+
+    // 6. Client config snippets for all 5 clients in both Vault & Paths modes must never leak secrets
+    for kind in McpClientKind::ALL {
+        for use_vault in [true, false] {
+            let snippet = generate_client_config_snippet(
+                kind,
+                "/usr/local/bin/shipapp-mcp",
+                &[],
+                &unlocked.profile,
+                use_vault,
+            );
+            assert!(!snippet.contains("BEGIN PRIVATE KEY"));
+            assert!(!snippet.contains(issuer_id));
+            assert!(!snippet.contains(pass));
+            if kind != McpClientKind::ClaudeCode {
+                let parsed: Value = serde_json::from_str(&snippet)
+                    .unwrap_or_else(|e| panic!("invalid JSON for {:?}: {e}\n{snippet}", kind));
+                assert!(parsed.is_object());
+            } else {
+                assert!(snippet.contains("claude mcp add shipapp-stores"));
+            }
+        }
+    }
+
+    // 7. Scrubbing secrets wipes embedded values in memory
+    let mut to_wipe = unlocked.profile;
+    to_wipe.scrub_secrets();
+    assert!(!to_wipe.has_embedded_secrets());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 
