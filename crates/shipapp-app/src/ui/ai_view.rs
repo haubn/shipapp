@@ -267,6 +267,13 @@ impl ShipAppView {
             .trim()
             .parse::<f64>()
             .unwrap_or(0.0);
+        let cost_per_image_usd = self
+            .ai_acct_price_img_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(0.0);
         let warn_threshold_pct = self
             .ai_acct_warn_pct_input
             .read(cx)
@@ -283,7 +290,7 @@ impl ShipAppView {
             monthly_budget_usd,
             cost_per_1m_input_usd,
             cost_per_1m_output_usd,
-            cost_per_image_usd: 0.0,
+            cost_per_image_usd,
             warn_threshold_pct,
             enforce_limits: self.ai_acct_enforce_quota,
         };
@@ -345,6 +352,9 @@ impl ShipAppView {
         self.ai_acct_price_out_input.update(cx, |s, cx| {
             s.set_value(format!("{:.4}", acc.quota.cost_per_1m_output_usd), window, cx)
         });
+        self.ai_acct_price_img_input.update(cx, |s, cx| {
+            s.set_value(format!("{:.4}", acc.quota.cost_per_image_usd), window, cx)
+        });
         self.ai_acct_warn_pct_input.update(cx, |s, cx| {
             s.set_value(acc.quota.warn_threshold_pct.to_string(), window, cx)
         });
@@ -396,6 +406,8 @@ impl ShipAppView {
         self.ai_acct_price_in_input
             .update(cx, |s, cx| s.set_value("0.0", window, cx));
         self.ai_acct_price_out_input
+            .update(cx, |s, cx| s.set_value("0.0", window, cx));
+        self.ai_acct_price_img_input
             .update(cx, |s, cx| s.set_value("0.0", window, cx));
         self.ai_acct_warn_pct_input
             .update(cx, |s, cx| s.set_value("80", window, cx));
@@ -464,7 +476,7 @@ impl ShipAppView {
             cx.notify();
             return;
         }
-        let (rpm_limit, rpd_limit, mut quota) = self.read_quota_inputs_from_editor(cx);
+        let (rpm_limit, rpd_limit, quota) = self.read_quota_inputs_from_editor(cx);
         let cooldown_secs = self
             .ai_acct_cooldown_input
             .read(cx)
@@ -501,7 +513,6 @@ impl ShipAppView {
         if let Some(idx) = self.ai_selected_account_idx
             && let Some(acc) = self.ai_config.accounts.get_mut(idx)
         {
-            quota.cost_per_image_usd = acc.quota.cost_per_image_usd;
             acc.label = label.clone();
             acc.provider = self.ai_acct_provider;
             acc.tier = self.ai_acct_tier;
@@ -583,10 +594,9 @@ impl ShipAppView {
         if idx >= self.ai_config.accounts.len() {
             return;
         }
-        let (rpm_limit, rpd_limit, mut quota) = self.read_quota_inputs_from_editor(cx);
+        let (rpm_limit, rpd_limit, quota) = self.read_quota_inputs_from_editor(cx);
         let name = {
             let acc = &mut self.ai_config.accounts[idx];
-            quota.cost_per_image_usd = acc.quota.cost_per_image_usd;
             acc.rpm_limit = rpm_limit;
             acc.rpd_limit = rpd_limit;
             acc.quota = quota;
@@ -963,12 +973,14 @@ impl ShipAppView {
                     .map(|u| format!(" | LAN: {u}"))
                     .unwrap_or_default();
                 self.ai_gateway_handle = Some(handle);
+                self.save_ai_settings(cx);
                 self.ai_status_message = Some(format!(
-                    "Local OpenAI Gateway running → {local_url}{lan_msg}"
+                    "Local AI Gateway running (OpenAI + Anthropic) → {local_url}{lan_msg}"
                 ));
             }
             Err(err) => {
                 self.ai_config.gateway.enabled = false;
+                self.save_ai_settings(cx);
                 self.ai_gateway_error = Some(err.to_string());
                 self.ai_error = Some(err.to_string());
             }
@@ -981,8 +993,119 @@ impl ShipAppView {
             handle.stop();
         }
         self.ai_config.gateway.enabled = false;
+        self.save_ai_settings(cx);
         self.ai_gateway_error = None;
-        self.ai_status_message = Some("Stopped Local OpenAI Gateway.".to_string());
+        self.ai_status_message = Some("Stopped Local AI Gateway.".to_string());
+        cx.notify();
+    }
+
+    pub fn test_proxy_pool_now(&mut self, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        let mut proxies: Vec<String> = Vec::new();
+        for p in &self.ai_config.proxy_pool {
+            let trimmed = p.trim();
+            if !trimmed.is_empty() && !proxies.iter().any(|x| x == trimmed) {
+                proxies.push(trimmed.to_string());
+            }
+        }
+        for acc in &self.ai_config.accounts {
+            if let Some(ref p) = acc.proxy_url {
+                let trimmed = p.trim();
+                if !trimmed.is_empty() && !proxies.iter().any(|x| x == trimmed) {
+                    proxies.push(trimmed.to_string());
+                }
+            }
+        }
+        if proxies.is_empty() {
+            self.ai_error = Some(
+                "No proxies configured. Add HTTP/HTTPS proxies to the pool or an account first."
+                    .to_string(),
+            );
+            cx.notify();
+            return;
+        }
+
+        self.ai_busy = true;
+        self.ai_busy_label = format!("Testing {} proxy(s)…", proxies.len());
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            shipapp_ai::block_on(async {
+                let mut results = Vec::with_capacity(proxies.len());
+                for p in &proxies {
+                    results.push(shipapp_ai::test_proxy_connectivity(p, None).await);
+                }
+                results
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let results = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.ai_busy = false;
+                let ok_cnt = results.iter().filter(|r| r.ok).count();
+                let mut lines = Vec::with_capacity(results.len());
+                for r in &results {
+                    if r.ok {
+                        let code = r.status_code.unwrap_or(200);
+                        lines.push(format!(
+                            "OK   {} — HTTP {code} in {} ms",
+                            r.masked_proxy, r.latency_ms
+                        ));
+                    } else {
+                        let err = r.error.as_deref().unwrap_or("failed");
+                        lines.push(format!("FAIL {} — {err}", r.masked_proxy));
+                    }
+                }
+                view.ai_status_message = Some(format!(
+                    "Proxy check complete: {ok_cnt}/{} healthy.",
+                    results.len()
+                ));
+                view.ai_last_output = Some(lines.join("\n"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn export_quota_csv(&mut self, cx: &mut Context<Self>) {
+        let snap = shipapp_ai::global_router().quota_snapshot();
+        let filename = format!("shipapp_quota_report_{}.csv", snap.day_key);
+        let target_path = shipapp_ai::ai_quota_path()
+            .and_then(|p| p.parent().map(|d| d.join(&filename)))
+            .unwrap_or_else(|| std::path::PathBuf::from(&filename));
+        if let Some(parent) = target_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&target_path, snap.to_csv()) {
+            Ok(()) => {
+                self.ai_error = None;
+                self.ai_status_message = Some(format!(
+                    "Exported quota CSV ({} accounts) → {}",
+                    snap.total_accounts,
+                    target_path.display()
+                ));
+            }
+            Err(err) => {
+                self.ai_error = Some(format!("Failed to export quota CSV: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn copy_text_to_clipboard(
+        &mut self,
+        label: &str,
+        text: String,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        self.ai_status_message = Some(format!("Copied {label} to clipboard."));
         cx.notify();
     }
 
@@ -2636,13 +2759,28 @@ fn render_router_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                 )
                 .child(Textarea::new(&view.ai_proxy_pool_input).small())
                 .child(
-                    Button::new("btn-proxy-pool-save")
-                        .outline()
-                        .small()
-                        .label(pick(lang, "Save Proxy Pool", "Lưu Proxy Pool"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.save_proxy_pool(cx);
-                        })),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("btn-proxy-pool-save")
+                                .outline()
+                                .small()
+                                .label(pick(lang, "Save Proxy Pool", "Lưu Proxy Pool"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_proxy_pool(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("btn-proxy-pool-test")
+                                .outline()
+                                .small()
+                                .disabled(busy)
+                                .label(pick(lang, "Test Proxies", "Kiểm tra Proxy"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.test_proxy_pool_now(cx);
+                                })),
+                        ),
                 ),
         )
         // Combo / Router Models Card
@@ -2880,6 +3018,15 @@ fn render_quota_limit_fields(
                         .gap_1()
                         .child(field_label("$/1M Out", cx))
                         .child(Input::new(&view.ai_acct_price_out_input).small()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(field_label("$/Img", cx))
+                        .child(Input::new(&view.ai_acct_price_img_input).small()),
                 ),
         )
         // Row 4: Enforce / Auto-failover toggle
@@ -3325,6 +3472,15 @@ fn render_quotas_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.reset_router_cooldowns(cx);
                                         })),
+                                )
+                                .child(
+                                    Button::new("btn-q-export-csv")
+                                        .outline()
+                                        .xsmall()
+                                        .label(pick(lang, "Export CSV", "Xuất CSV"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.export_quota_csv(cx);
+                                        })),
                                 ),
                         ),
                 )
@@ -3496,7 +3652,8 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                     cx.notify();
                 },
             ))
-        });
+        })
+        .collect::<Vec<_>>();
 
     let auth_header = if view.ai_config.gateway.require_auth {
         format!(
@@ -3513,68 +3670,181 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
     let curl_snippet = format!(
         "curl {local_url}/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n{auth_header}  -d '{{\"model\":\"{default_model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello!\"}}]}}'"
     );
+    let anthropic_auth_header = if view.ai_config.gateway.require_auth {
+        format!(
+            "  -H \"x-api-key: {}\" \\\n",
+            if view.ai_config.gateway.api_key.is_empty() {
+                "<YOUR_TOKEN>"
+            } else {
+                "shipapp-gw-***"
+            }
+        )
+    } else {
+        String::new()
+    };
+    let anthropic_curl = format!(
+        "curl {local_url}/messages \\\n  -H \"Content-Type: application/json\" \\\n  -H \"anthropic-version: 2023-06-01\" \\\n{anthropic_auth_header}  -d '{{\"model\":\"{default_model}\",\"max_tokens\":256,\"messages\":[{{\"role\":\"user\",\"content\":\"Hello!\"}}]}}'"
+    );
+    let local_url_copy = local_url.clone();
+    let lan_url_copy = lan_url.clone();
+    let curl_copy = curl_snippet.clone();
+    let anthropic_curl_copy = anthropic_curl.clone();
 
-    let health_rows = snap.accounts.iter().map(|acc| {
-        let (st_bg, st_fg) = health_colors(&acc.status);
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_2p5()
-            .py_1p5()
-            .rounded_md()
-            .border_1()
-            .border_color(border_col.opacity(0.6))
-            .bg(sec_bg.opacity(0.25))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(fg_col)
-                    .child(format!("{} ({} / {})", acc.label, acc.tier, acc.model)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(10.5))
-                            .text_color(muted_fg)
-                            .child({
-                                let tok = if acc.tpd_limit > 0 {
+    let health_rows = snap
+        .accounts
+        .iter()
+        .map(|acc| {
+            let (st_bg, st_fg) = health_colors(&acc.status);
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .border_1()
+                .border_color(border_col.opacity(0.6))
+                .bg(sec_bg.opacity(0.25))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(fg_col)
+                        .child(format!("{} ({} / {})", acc.label, acc.tier, acc.model)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted_fg)
+                                .child({
+                                    let tok = if acc.tpd_limit > 0 {
+                                        format!(
+                                            "{}/{}",
+                                            format_compact_tokens(acc.tpd_used),
+                                            format_compact_tokens(acc.tpd_limit)
+                                        )
+                                    } else {
+                                        format_compact_tokens(acc.tpd_used)
+                                    };
+                                    let cost =
+                                        if acc.daily_cost_usd > 0.0 || acc.daily_budget_usd > 0.0 {
+                                            format!(" • ${:.3}", acc.daily_cost_usd)
+                                        } else {
+                                            String::new()
+                                        };
+                                    let pct = if acc.quota_usage_pct > 0.0 {
+                                        format!(" • {:.0}%", acc.quota_usage_pct)
+                                    } else {
+                                        String::new()
+                                    };
                                     format!(
-                                        "{}/{}",
-                                        format_compact_tokens(acc.tpd_used),
-                                        format_compact_tokens(acc.tpd_limit)
+                                        "RPM {}/{} • RPD {}/{} • TPD {tok}{cost}{pct} • req {} • 429 {}",
+                                        acc.rpm_used,
+                                        acc.rpm_limit,
+                                        acc.rpd_used,
+                                        acc.rpd_limit,
+                                        acc.total_requests,
+                                        acc.rate_limit_hits
                                     )
-                                } else {
-                                    format_compact_tokens(acc.tpd_used)
-                                };
-                                let cost = if acc.daily_cost_usd > 0.0 || acc.daily_budget_usd > 0.0 {
-                                    format!(" • ${:.3}", acc.daily_cost_usd)
-                                } else {
-                                    String::new()
-                                };
-                                let pct = if acc.quota_usage_pct > 0.0 {
-                                    format!(" • {:.0}%", acc.quota_usage_pct)
-                                } else {
-                                    String::new()
-                                };
-                                format!(
-                                    "RPM {}/{} • RPD {}/{} • TPD {tok}{cost}{pct} • req {} • 429 {}",
-                                    acc.rpm_used,
-                                    acc.rpm_limit,
-                                    acc.rpd_used,
-                                    acc.rpd_limit,
-                                    acc.total_requests,
-                                    acc.rate_limit_hits
-                                )
-                            }),
+                                }),
+                        )
+                        .child(badge_tag(acc.status.to_ascii_uppercase(), st_bg, st_fg)),
+                )
+        })
+        .collect::<Vec<_>>();
+
+    let recent_logs = shipapp_ai::global_router().recent_logs(15);
+    let log_rows = recent_logs
+        .iter()
+        .enumerate()
+        .map(|(idx, entry)| {
+            let (badge_txt, badge_bg, badge_fg) = if entry.ok {
+                ("OK", rgba(0x10b98126).into(), rgb(0x34d399).into())
+            } else {
+                ("ERR", rgba(0xef444428).into(), rgb(0xf87171).into())
+            };
+            let acct_label = entry
+                .account_label
+                .as_deref()
+                .unwrap_or(&entry.combo_model);
+            let model_label = entry.model_used.as_deref().unwrap_or("-");
+            let proxy_label = entry.proxy_hint.as_deref().unwrap_or("direct");
+            let tries_txt = if entry.failover_attempts > 1 {
+                format!(" • {} tries", entry.failover_attempts)
+            } else {
+                String::new()
+            };
+            let err_opt = (!entry.ok).then(|| {
+                entry
+                    .error
+                    .as_deref()
+                    .unwrap_or("failed")
+                    .chars()
+                    .take(140)
+                    .collect::<String>()
+            });
+            div()
+                .id(format!("gw-log-row-{idx}"))
+                .px_2p5()
+                .py_1p5()
+                .rounded_md()
+                .border_1()
+                .border_color(border_col.opacity(0.6))
+                .bg(sec_bg.opacity(0.22))
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .flex_wrap()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(badge_tag(badge_txt, badge_bg, badge_fg))
+                                .child(badge_tag(
+                                    entry.kind.to_ascii_uppercase(),
+                                    rgba(0x3b82f620).into(),
+                                    rgb(0x60a5fa).into(),
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(fg_col)
+                                        .child(format!("{acct_label} ({model_label})")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(muted_fg)
+                                .child(format!(
+                                    "proxy: {proxy_label} • tok {} • ${:.4} • {}ms{tries_txt}",
+                                    format_compact_tokens(entry.total_tokens),
+                                    entry.estimated_cost_usd,
+                                    entry.latency_ms
+                                )),
+                        ),
+                )
+                .when_some(err_opt, |row, msg| {
+                    row.child(
+                        div()
+                            .text_size(px(10.0))
+                            .text_color(rgb(0xfca5a5))
+                            .child(msg),
                     )
-                    .child(badge_tag(acc.status.to_ascii_uppercase(), st_bg, st_fg)),
-            )
-    });
+                })
+        })
+        .collect::<Vec<_>>();
 
     div()
         .flex()
@@ -3795,10 +4065,71 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                 })
                 .child(
                     div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .child(
+                            Button::new("btn-gw-copy-local")
+                                .outline()
+                                .xsmall()
+                                .label(pick(lang, "Copy Local URL", "Copy URL nội bộ"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_text_to_clipboard(
+                                        "Local Base URL",
+                                        local_url_copy.clone(),
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .when_some(lan_url_copy, |row, url| {
+                            row.child(
+                                Button::new("btn-gw-copy-lan")
+                                    .outline()
+                                    .xsmall()
+                                    .label(pick(lang, "Copy LAN URL", "Copy URL LAN"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.copy_text_to_clipboard(
+                                            "LAN Base URL",
+                                            url.clone(),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                        })
+                        .child(
+                            Button::new("btn-gw-copy-openai")
+                                .outline()
+                                .xsmall()
+                                .label(pick(lang, "Copy OpenAI curl", "Copy curl OpenAI"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_text_to_clipboard(
+                                        "OpenAI curl snippet",
+                                        curl_copy.clone(),
+                                        cx,
+                                    );
+                                })),
+                        )
+                        .child(
+                            Button::new("btn-gw-copy-anthropic")
+                                .outline()
+                                .xsmall()
+                                .label(pick(lang, "Copy Anthropic curl", "Copy curl Anthropic"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_text_to_clipboard(
+                                        "Anthropic curl snippet",
+                                        anthropic_curl_copy.clone(),
+                                        cx,
+                                    );
+                                })),
+                        ),
+                )
+                .child(
+                    div()
                         .text_size(px(11.0))
                         .text_color(muted_fg)
-                        .child("Endpoints: GET /health • GET /v1/models • POST /v1/chat/completions (SSE supported) • POST /v1/images/generations • GET /v1/router/status • POST /v1/router/reset-cooldowns • GET /v1/router/quotas • POST /v1/router/quotas/reset"),
+                        .child("Endpoints: GET /health • GET /v1/models • GET /v1/models/<id> • POST /v1/chat/completions (SSE) • POST /v1/messages (Anthropic JSON/SSE) • POST /v1/images/generations • GET /v1/router/status • POST /v1/router/reset-cooldowns • GET /v1/router/quotas • POST /v1/router/quotas/reset • GET /v1/router/logs • POST /v1/router/logs/clear"),
                 )
+                .child(field_label("OpenAI (/v1/chat/completions)", cx))
                 .child(
                     div()
                         .p_2p5()
@@ -3809,6 +4140,18 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                         .text_size(px(11.0))
                         .text_color(fg_col)
                         .child(curl_snippet),
+                )
+                .child(field_label("Anthropic Messages (/v1/messages)", cx))
+                .child(
+                    div()
+                        .p_2p5()
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(border_col)
+                        .bg(sec_bg.opacity(0.35))
+                        .text_size(px(11.0))
+                        .text_color(fg_col)
+                        .child(anthropic_curl),
                 ),
         )
         // Live Health Telemetry
@@ -3861,5 +4204,43 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                     )
                 })
                 .children(health_rows),
+        )
+        // Live Request & Failover Activity Log
+        .child(
+            section_card(cx)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(section_header(
+                            "icons/activity.svg",
+                            pick(lang, "Live Request & Failover Log", "Nhật ký Request & Failover"),
+                            cx,
+                        ))
+                        .child(
+                            Button::new("btn-gw-clear-logs")
+                                .outline()
+                                .small()
+                                .label(pick(lang, "Clear Logs", "Xóa log"))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    shipapp_ai::global_router().clear_logs();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(log_rows.is_empty(), |c| {
+                    c.child(
+                        div()
+                            .text_xs()
+                            .text_color(muted_fg)
+                            .child(pick(
+                                lang,
+                                "No router requests recorded yet.",
+                                "Chưa có yêu cầu nào được ghi nhận.",
+                            )),
+                    )
+                })
+                .children(log_rows),
         )
 }

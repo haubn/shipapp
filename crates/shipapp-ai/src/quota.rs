@@ -358,6 +358,60 @@ pub struct QuotaSummarySnapshot {
     pub ledger_path: Option<String>,
 }
 
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+impl QuotaSummarySnapshot {
+    /// Exports the current quota snapshot as an RFC-4180 CSV report (never includes secrets).
+    pub fn to_csv(&self) -> String {
+        let mut out = String::from(
+            "day_key,month_key,account_id,label,provider,tier,model,status,alert_level,enforce_limits,rpm_used,rpm_limit,day_requests,rpd_limit,month_requests,monthly_request_limit,tpm_used,tpm_limit,day_tokens,tpd_limit,month_tokens,monthly_token_limit,day_cost_usd,daily_budget_usd,month_cost_usd,monthly_budget_usd,lifetime_requests,lifetime_tokens,lifetime_images,lifetime_cost_usd,max_usage_pct\n",
+        );
+        for acc in &self.accounts {
+            out.push_str(&format!(
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.6},{:.4},{:.6},{:.4},{},{},{},{:.6},{:.2}\n",
+                csv_escape(&self.day_key),
+                csv_escape(&self.month_key),
+                csv_escape(&acc.id),
+                csv_escape(&acc.label),
+                csv_escape(&acc.provider),
+                csv_escape(&acc.tier),
+                csv_escape(&acc.model),
+                csv_escape(&acc.status),
+                acc.alert_level.code(),
+                acc.enforce_limits,
+                acc.rpm_used,
+                acc.rpm_limit,
+                acc.day_requests,
+                acc.rpd_limit,
+                acc.month_requests,
+                acc.monthly_request_limit,
+                acc.tpm_used,
+                acc.tpm_limit,
+                acc.day_tokens,
+                acc.tpd_limit,
+                acc.month_tokens,
+                acc.monthly_token_limit,
+                acc.day_cost_usd,
+                acc.daily_budget_usd,
+                acc.month_cost_usd,
+                acc.monthly_budget_usd,
+                acc.lifetime_requests,
+                acc.lifetime_tokens,
+                acc.lifetime_images,
+                acc.lifetime_cost_usd,
+                acc.max_usage_pct,
+            ));
+        }
+        out
+    }
+}
+
 /// Evaluates all 8 configured quota dimensions for an account.
 /// Returns `(max_usage_pct, alert_level, exceeded_reason)`.
 pub fn evaluate_quota_status(

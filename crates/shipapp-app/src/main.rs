@@ -359,6 +359,21 @@ enum AiCommands {
         #[arg(long, default_value = "daily")]
         scope: String,
     },
+    /// Test connectivity through one or all configured HTTP/HTTPS proxies
+    ProxyTest {
+        /// Optional single proxy URL to test (defaults to all pool & account proxies)
+        #[arg(long)]
+        proxy: Option<String>,
+        /// Optional target URL (defaults to https://clients3.google.com/generate_204)
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// Export persisted per-API quota usage snapshot to CSV (.csv) or JSON (.json)
+    QuotaExport {
+        /// Output file path (ends with .csv for CSV, otherwise JSON)
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Create or update a virtual combo model that rotates across multiple accounts
     ComboSave {
         /// Virtual model ID exposed in AI Studio and /v1/models
@@ -1032,6 +1047,84 @@ fn run_ai_cli(action: AiCommands) -> Result<()> {
             );
             Ok(())
         }
+        AiCommands::ProxyTest { proxy, target } => {
+            let mut proxies: Vec<String> = Vec::new();
+            if let Some(p) = proxy.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                proxies.push(p);
+            } else {
+                for p in &cfg.proxy_pool {
+                    let t = p.trim();
+                    if !t.is_empty() && !proxies.iter().any(|x| x == t) {
+                        proxies.push(t.to_string());
+                    }
+                }
+                for acc in &cfg.accounts {
+                    if let Some(ref p) = acc.proxy_url {
+                        let t = p.trim();
+                        if !t.is_empty() && !proxies.iter().any(|x| x == t) {
+                            proxies.push(t.to_string());
+                        }
+                    }
+                }
+            }
+            if proxies.is_empty() {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "tested": 0,
+                        "results": [],
+                        "message": "No proxies configured. Pass --proxy http://host:port or populate proxy_pool."
+                    }))?
+                );
+                return Ok(());
+            }
+            let results = shipapp_ai::block_on(async {
+                let mut out = Vec::with_capacity(proxies.len());
+                for p in &proxies {
+                    out.push(shipapp_ai::test_proxy_connectivity(p, target.as_deref()).await);
+                }
+                out
+            });
+            let ok_count = results.iter().filter(|r| r.ok).count();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "tested": results.len(),
+                    "healthy": ok_count,
+                    "results": results,
+                }))?
+            );
+            Ok(())
+        }
+        AiCommands::QuotaExport { out } => {
+            let router = shipapp_ai::AiRouter::with_shared_metrics(
+                cfg,
+                shipapp_ai::global_router_state().clone(),
+            );
+            let snap = router.quota_snapshot();
+            if let Some(parent) = out.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)?;
+            }
+            let is_csv = out
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+            let content = if is_csv {
+                snap.to_csv()
+            } else {
+                serde_json::to_string_pretty(&snap)?
+            };
+            std::fs::write(&out, content)?;
+            println!(
+                "Exported quota snapshot ({} accounts, format: {}) to {}",
+                snap.total_accounts,
+                if is_csv { "csv" } else { "json" },
+                out.display()
+            );
+            Ok(())
+        }
         AiCommands::ComboSave {
             id,
             name,
@@ -1163,7 +1256,7 @@ fn run_ai_cli(action: AiCommands) -> Result<()> {
                 },
                 if cfg.gateway.allow_cors { "on" } else { "off" }
             );
-            println!("  Endpoints      : /health, /v1/models, /v1/chat/completions, /v1/images/generations, /v1/router/status, /v1/router/quotas, /v1/router/quotas/reset");
+            println!("  Endpoints      : /health, /v1/models, /v1/models/<id>, /v1/chat/completions, /v1/messages (Anthropic), /v1/images/generations, /v1/router/status, /v1/router/quotas, /v1/router/quotas/reset, /v1/router/logs");
             println!(
                 "  Example        : curl {local_url}/chat/completions -H \"Content-Type: application/json\" -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
                 cfg.gateway.default_model

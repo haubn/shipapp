@@ -253,6 +253,20 @@ Open the **`AI Studio`** tab (`Cmd/Ctrl+5`) to connect your preferred AI provide
 
 All generated SEO metadata, design rationales, and translation summaries appear immediately in the **AI Output Preview** panel.
 
+### Router & Accounts (Free-Tier Presets & Proxy Pool)
+- Open **`AI Studio → Router & Accounts`** to add multiple free-tier or local accounts (`Gemini`, `Groq`, `OpenRouter`, `Cerebras`, `GitHub Models`, `Mistral`, `Ollama`) in one click.
+- Group accounts into virtual **Combo Models** (default: `shipapp-free-auto`) using `free_first_round_robin`, `round_robin`, `priority_failover`, or `least_used` so `429`/quota errors automatically fail over inside the same request.
+- Assign a dedicated HTTP/HTTPS proxy per account or populate the **Global Proxy Pool** with rotation enabled; dead proxies enter a 120s auto-cooldown. Click **Test Proxies** (or run `shipapp ai proxy-test`) to verify connectivity with masked credentials.
+
+### Quotas (Limits, Budgets & CSV Export)
+- Open **`AI Studio → Quotas`** to monitor and enforce per-account **RPM**, **RPD**, monthly requests, **TPM**, **TPD**, monthly tokens, USD budgets, and **`$/Img`** image pricing (persisted locally in `ai_quota_usage.json`, mode `0600`).
+- Toggle **Enforce & Auto-Failover** per account, inspect UTC reset timers and upstream rate-limit headers, reset daily/monthly/cooldown counters, or click **Export CSV** (or run `shipapp ai quota-export --out ./quotas.csv`).
+
+### Local API Gateway (OpenAI + Anthropic & Live Request Log)
+- Open **`AI Studio → Local API`** to start the built-in server on `127.0.0.1` or `0.0.0.0` (LAN) with optional CORS and Bearer / `x-api-key` auth. When enabled, ShipApp automatically restarts the gateway on launch.
+- Connect external tools using either **OpenAI** (`POST /v1/chat/completions`, SSE streaming, `GET /v1/models/<id>`, `POST /v1/images/generations`) or **Anthropic Messages** (`POST /v1/messages`, JSON/SSE, e.g., Claude Code with `ANTHROPIC_BASE_URL`).
+- Use the 1-click **Copy** buttons for Local URL, LAN URL, and ready-to-run `curl` snippets, and monitor or clear recent traffic in the **Live Request & Failover Log** (`GET /v1/router/logs`, `POST /v1/router/logs/clear`).
+
 ---
 
 ## 10. Headless CLI & CI/CD Automation
@@ -301,7 +315,7 @@ Fastlane directories generated automatically with `--layout both` (or `fastlane`
 
 ## 11. Auto-Publishing with MCP Server (`shipapp-mcp`)
 
-ShipApp ships a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **45 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
+ShipApp ships a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **48 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
 
 ### Quick Verification
 ```bash
@@ -324,4 +338,4 @@ shipapp-mcp
 ### Related Documentation
 - **[README](../README.md)** — Project overview, 2026 store specs table, and CI/CD badges.
 - **[AI Integration Reference](AI.md)** — All 5 AI providers, environment variables, `ai_config.json` (`0600`), and CLI flags.
-- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 45-tool reference.
+- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 48-tool reference.

@@ -85,11 +85,14 @@
    - Chuyển đổi tức thì giữa **giao diện Tối / Sáng (Dark / Light)**.
 8. **Máy chủ MCP cho Google Play Console & Apple App Store Connect (`shipapp-mcp`)**
    - Máy chủ stdio **Model Context Protocol (MCP)** thuần Rust, chạy không giao diện (`rustls`, `ring` RS256, `p256` ES256 — không phụ thuộc OpenSSL hay GUI), được đóng gói dưới cả hai dạng `shipapp-mcp` và `shipapp mcp`.
-   - Cung cấp **45 công cụ (tools)**, **4 tài nguyên (resources)** và **4 mẫu lệnh (prompts)** bao phủ Google Play Android Publisher API v3 (bản chỉnh sửa, thông tin cửa hàng, tải lên ảnh chụp màn hình/icon/Feature Graphic, kênh phát hành, gói AAB, đánh giá), Apple App Store Connect API v1 (ứng dụng, phiên bản, bản địa hóa, tải lên ảnh chụp màn hình 3 bước có xác minh MD5, bản dựng, nhóm beta TestFlight, đánh giá, gửi duyệt), các cầu nối kiểm tra/xuất/đồng bộ của ShipApp (kèm metadata SEO theo từng ngôn ngữ) và **9 công cụ AI Assistant** (gồm `ai_generate_localized_store_pack` và `ai_autopublish_to_stores`).
+   - Cung cấp **48 công cụ (tools)**, **4 tài nguyên (resources)** và **4 mẫu lệnh (prompts)** bao phủ Google Play Android Publisher API v3 (bản chỉnh sửa, thông tin cửa hàng, tải lên ảnh chụp màn hình/icon/Feature Graphic, kênh phát hành, gói AAB, đánh giá), Apple App Store Connect API v1 (ứng dụng, phiên bản, bản địa hóa, tải lên ảnh chụp màn hình 3 bước có xác minh MD5, bản dựng, nhóm beta TestFlight, đánh giá, gửi duyệt), các cầu nối kiểm tra/xuất/đồng bộ của ShipApp (kèm metadata SEO theo từng ngôn ngữ) và **12 công cụ AI Assistant** (gồm `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status` và `ai_quota_reset`).
    - Giá trị mặc định an toàn: bản chỉnh sửa chưa commit (`commit=false` / `commit_google_play=false`), đồng bộ tài nguyên & tự động cập nhật AI chạy thử (`dry_run=true`), bản nháp gửi duyệt App Review (`confirm_submit=false`), không ghi nhật ký thông tin mật và không chuyển tiếp Bearer token tới các URL tải lên ký sẵn của Apple. Xem **[docs/MCP.md](../MCP.md)** để biết hướng dẫn thiết lập đầy đủ và cấu hình cho từng client.
-9. **AI Studio đa nhà cung cấp & CLI (`shipapp-ai`)**
+9. **AI Studio đa nhà cung cấp, Smart Router, Quota & Local Gateway (`shipapp-ai`)**
    - Kết nối **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Ollama** (chạy cục bộ) hoặc bất kỳ endpoint **OpenAI-compatible** nào qua tab **`AI Studio`** (`Cmd/Ctrl+5`), `~/.config/shipapp/ai_config.json` (`0600`) hoặc biến môi trường (`SHIPAPP_AI_*`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`).
-   - Các luồng làm việc tích hợp sẵn: **ASO/SEO Copywriter** (lưu `store_listings` & xuất metadata Fastlane), **Dịch & Gói SEO đầy đủ** (32 ngôn ngữ kèm nền AI riêng `localized_background_images`), **đề xuất thiết kế & bố cục** (chọn từ 100 mẫu dựng sẵn, hỗ trợ hoàn tác), **tạo ảnh AI** (mọi ngôn ngữ hoặc riêng ngôn ngữ đang chọn), **tự động cập nhật lên Google Play & App Store Connect**, **soạn thảo phản hồi đánh giá** và **tối ưu metadata cửa hàng**. Xem **[docs/AI.md](../AI.md)**.
+   - **Smart Router ưu tiên Free & Proxy Pool chống ban**: thêm nhanh gói miễn phí (`Gemini`, `Groq`, `OpenRouter`, `Cerebras`, `GitHub Models`, `Mistral`, `Ollama`), **Combo Model** tự động chuyển model khi limit/429, proxy HTTP/HTTPS riêng hoặc xoay vòng kèm cooldown tự động 120s và **Kiểm tra Proxy** (`shipapp ai proxy-test`), chuẩn hóa `role: "developer"`.
+   - **Quản lý hạn mức (Quota) theo từng API & xuất CSV**: theo dõi RPM, RPD, req/tháng, TPM, TPD, token/tháng, ngân sách USD & giá `$/Img` trong sổ cái cục bộ `0600` (`ai_quota_usage.json`) kèm nút **Xuất CSV** (`shipapp ai quota-export`).
+   - **Local / LAN OpenAI & Anthropic Gateway**: server HTTP tích hợp (tự động chạy khi bật) hỗ trợ `/v1/chat/completions` (SSE), `/v1/messages` (Anthropic JSON/SSE), `/v1/models/<id>`, `/v1/images/generations`, `/v1/router/quotas` và `/v1/router/logs` kèm nút Copy nhanh và nhật ký trực tiếp.
+   - Các luồng làm việc tích hợp sẵn: **ASO/SEO Copywriter**, **Dịch & Gói SEO đầy đủ** (32 ngôn ngữ kèm nền AI riêng), **đề xuất thiết kế & bố cục** (100 mẫu, hỗ trợ hoàn tác), **tạo ảnh AI**, **tự động cập nhật lên Google Play & App Store Connect**, **soạn thảo phản hồi đánh giá** và **tối ưu metadata cửa hàng**. Xem **[docs/AI.md](../AI.md)**.
 
 ## Thông số kỹ thuật tài nguyên cửa hàng năm 2026
 
@@ -155,7 +158,7 @@ cargo build -p shipapp-mcp --release
 # hoặc: cargo run -- mcp
 ```
 
-Toàn bộ hướng dẫn thiết lập, biến môi trường, cấu hình cho Antigravity/Claude/Cursor/VS Code và tài liệu tham chiếu 45 công cụ đều có tại **[docs/MCP.md](../MCP.md)**.
+Toàn bộ hướng dẫn thiết lập, biến môi trường, cấu hình cho Antigravity/Claude/Cursor/VS Code và tài liệu tham chiếu 48 công cụ đều có tại **[docs/MCP.md](../MCP.md)**.
 
 ### Khởi động nhanh AI CLI (`shipapp ai`)
 ```bash

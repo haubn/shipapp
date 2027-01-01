@@ -287,6 +287,102 @@ pub(crate) fn build_http_client(proxy_url: Option<&str>) -> Result<reqwest::Clie
         .context("Failed to initialize HTTP client for AI provider")
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ProxyCheckResult {
+    pub masked_proxy: String,
+    pub ok: bool,
+    pub status_code: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+/// Checks connectivity through an HTTP/HTTPS proxy without leaking embedded credentials.
+pub async fn test_proxy_connectivity(proxy_url: &str, test_url: Option<&str>) -> ProxyCheckResult {
+    let trimmed = proxy_url.trim();
+    let masked = crate::config::mask_proxy_url(trimmed).unwrap_or_else(|| "<invalid>".to_string());
+    if trimmed.is_empty() {
+        return ProxyCheckResult {
+            masked_proxy: masked,
+            ok: false,
+            status_code: None,
+            latency_ms: 0,
+            error: Some("Proxy URL is empty".to_string()),
+        };
+    }
+    let client = match build_http_client(Some(trimmed)) {
+        Ok(c) => c,
+        Err(err) => {
+            return ProxyCheckResult {
+                masked_proxy: masked,
+                ok: false,
+                status_code: None,
+                latency_ms: 0,
+                error: Some(err.to_string()),
+            };
+        }
+    };
+    let target = test_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://clients3.google.com/generate_204");
+    let started = Instant::now();
+    match client
+        .get(target)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let latency_ms = started.elapsed().as_millis() as u64;
+            if status == 407 {
+                ProxyCheckResult {
+                    masked_proxy: masked,
+                    ok: false,
+                    status_code: Some(status),
+                    latency_ms,
+                    error: Some("Proxy authentication required (407)".to_string()),
+                }
+            } else if status >= 500 {
+                ProxyCheckResult {
+                    masked_proxy: masked,
+                    ok: false,
+                    status_code: Some(status),
+                    latency_ms,
+                    error: Some(format!("Target returned HTTP {status}")),
+                }
+            } else {
+                ProxyCheckResult {
+                    masked_proxy: masked,
+                    ok: true,
+                    status_code: Some(status),
+                    latency_ms,
+                    error: None,
+                }
+            }
+        }
+        Err(err) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let raw_err = err.to_string();
+            let safe_err = if let Ok(parsed) = url::Url::parse(trimmed)
+                && let Some(pw) = parsed.password()
+                && !pw.is_empty()
+            {
+                raw_err.replace(pw, "***")
+            } else {
+                raw_err
+            };
+            ProxyCheckResult {
+                masked_proxy: masked,
+                ok: false,
+                status_code: err.status().map(|s| s.as_u16()),
+                latency_ms,
+                error: Some(safe_err),
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AiClient {
     http: reqwest::Client,
@@ -531,7 +627,14 @@ impl AiClient {
         let temp = opts.temperature.unwrap_or(self.config.temperature);
         let msg_json: Vec<Value> = messages
             .iter()
-            .map(|m| json!({ "role": m.role, "content": m.content }))
+            .map(|m| {
+                let role = if m.role.eq_ignore_ascii_case("developer") {
+                    "system"
+                } else {
+                    m.role.as_str()
+                };
+                json!({ "role": role, "content": m.content })
+            })
             .collect();
         let mut payload = json!({
             "model": self.config.model,
@@ -646,7 +749,7 @@ impl AiClient {
         let mut system_parts: Vec<Value> = Vec::new();
         let mut contents: Vec<Value> = Vec::new();
         for m in messages {
-            if m.role.eq_ignore_ascii_case("system") {
+            if m.role.eq_ignore_ascii_case("system") || m.role.eq_ignore_ascii_case("developer") {
                 if !m.content.trim().is_empty() {
                     system_parts.push(json!({ "text": m.content }));
                 }
@@ -749,7 +852,7 @@ impl AiClient {
         let mut system_blocks: Vec<&str> = Vec::new();
         let mut conv: Vec<Value> = Vec::new();
         for m in messages {
-            if m.role.eq_ignore_ascii_case("system") {
+            if m.role.eq_ignore_ascii_case("system") || m.role.eq_ignore_ascii_case("developer") {
                 if !m.content.trim().is_empty() {
                     system_blocks.push(m.content.as_str());
                 }
@@ -845,7 +948,14 @@ impl AiClient {
         }
         let msg_json: Vec<Value> = messages
             .iter()
-            .map(|m| json!({ "role": m.role, "content": m.content }))
+            .map(|m| {
+                let role = if m.role.eq_ignore_ascii_case("developer") {
+                    "system"
+                } else {
+                    m.role.as_str()
+                };
+                json!({ "role": role, "content": m.content })
+            })
             .collect();
         let mut payload = json!({
             "model": self.config.model,

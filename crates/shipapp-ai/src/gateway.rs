@@ -183,6 +183,7 @@ pub fn start_gateway_background(config: AiConfig) -> Result<GatewayHandle> {
 struct HttpRequest {
     method: String,
     path: String,
+    query: String,
     headers: HashMap<String, String>,
     body: Vec<u8>,
 }
@@ -219,7 +220,10 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>
         .context("Missing HTTP method")?
         .to_ascii_uppercase();
     let target = parts.next().context("Missing HTTP target")?;
-    let path = target.split('?').next().unwrap_or(target).to_string();
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_string(), q.to_string()),
+        None => (target.to_string(), String::new()),
+    };
 
     let mut headers = HashMap::new();
     for line in lines {
@@ -267,6 +271,7 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<Option<HttpRequest>
     Ok(Some(HttpRequest {
         method,
         path,
+        query,
         headers,
         body,
     }))
@@ -328,7 +333,7 @@ fn check_auth(headers: &HashMap<String, String>, cfg: &AiConfig) -> bool {
 
 fn cors_headers(allow_cors: bool) -> &'static str {
     if allow_cors {
-        "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, x-api-key\r\nAccess-Control-Expose-Headers: X-ShipApp-Account, X-ShipApp-Provider, X-ShipApp-Model, X-ShipApp-Failovers, X-ShipApp-Tokens-Used, X-ShipApp-Quota-Pct\r\n"
+        "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, x-api-key, anthropic-version\r\nAccess-Control-Expose-Headers: X-ShipApp-Account, X-ShipApp-Provider, X-ShipApp-Model, X-ShipApp-Failovers, X-ShipApp-Tokens-Used, X-ShipApp-Quota-Pct\r\n"
     } else {
         ""
     }
@@ -465,9 +470,21 @@ async fn handle_connection(
         ("GET", "/v1/models") | ("GET", "/models") => {
             handle_list_models(&mut stream, &cfg, allow_cors).await
         }
+        ("GET", p) if p.starts_with("/v1/models/") || p.starts_with("/models/") => {
+            let model_id = p
+                .strip_prefix("/v1/models/")
+                .or_else(|| p.strip_prefix("/models/"))
+                .unwrap_or("")
+                .trim();
+            handle_get_model(&mut stream, &cfg, allow_cors, model_id).await
+        }
         ("POST", "/v1/chat/completions") | ("POST", "/chat/completions") => {
             counter.fetch_add(1, Ordering::Relaxed);
             handle_chat_completions(&mut stream, &router, &cfg, allow_cors, &req.body).await
+        }
+        ("POST", "/v1/messages") | ("POST", "/messages") => {
+            counter.fetch_add(1, Ordering::Relaxed);
+            handle_anthropic_messages(&mut stream, &router, &cfg, allow_cors, &req.body).await
         }
         ("POST", "/v1/images/generations") | ("POST", "/images/generations") => {
             counter.fetch_add(1, Ordering::Relaxed);
@@ -561,6 +578,31 @@ async fn handle_connection(
                     "account_id": account_id,
                     "quotas": snap,
                 }),
+            )
+            .await
+        }
+        ("GET", "/v1/router/logs") | ("GET", "/router/logs") => {
+            let limit = parse_query_limit(&req.query, 50);
+            let logs = router.recent_logs(limit);
+            write_json(
+                &mut stream,
+                200,
+                "OK",
+                allow_cors,
+                &[],
+                &json!({ "count": logs.len(), "logs": logs }),
+            )
+            .await
+        }
+        ("POST", "/v1/router/logs/clear") | ("POST", "/router/logs/clear") => {
+            router.clear_logs();
+            write_json(
+                &mut stream,
+                200,
+                "OK",
+                allow_cors,
+                &[],
+                &json!({ "ok": true }),
             )
             .await
         }
@@ -942,4 +984,367 @@ async fn handle_images(
         }),
     )
     .await
+}
+
+fn parse_query_limit(query: &str, default_limit: usize) -> usize {
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k.eq_ignore_ascii_case("limit")
+            && let Ok(n) = v.trim().parse::<usize>()
+        {
+            return n.clamp(1, 200);
+        }
+    }
+    default_limit
+}
+
+fn is_limit_error_msg(lower: &str) -> bool {
+    lower.contains("unavailable")
+        || lower.contains("rate-limited")
+        || lower.contains("rate_limited")
+        || lower.contains("quota")
+        || lower.contains("cooldown")
+        || lower.contains("rpm_limited")
+        || lower.contains("rpd_limited")
+        || lower.contains("tpm_limited")
+        || lower.contains("tpd_limited")
+        || lower.contains("monthly_req_limited")
+        || lower.contains("monthly_tok_limited")
+        || lower.contains("budget_exceeded")
+}
+
+async fn write_anthropic_error(
+    stream: &mut TcpStream,
+    status_code: u16,
+    reason: &str,
+    allow_cors: bool,
+    err_type: &str,
+    message: impl Into<String>,
+) -> Result<()> {
+    let body = json!({
+        "type": "error",
+        "error": {
+            "type": err_type,
+            "message": message.into(),
+        }
+    });
+    write_json(stream, status_code, reason, allow_cors, &[], &body).await
+}
+
+async fn handle_get_model(
+    stream: &mut TcpStream,
+    cfg: &AiConfig,
+    allow_cors: bool,
+    raw_model_id: &str,
+) -> Result<()> {
+    let model_id = raw_model_id
+        .replace("%3A", ":")
+        .replace("%3a", ":");
+    let created = unix_now_secs();
+    for combo in &cfg.combo_models {
+        if combo.enabled && combo.id.eq_ignore_ascii_case(&model_id) {
+            return write_json(
+                stream,
+                200,
+                "OK",
+                allow_cors,
+                &[],
+                &json!({
+                    "id": combo.id,
+                    "object": "model",
+                    "created": created,
+                    "owned_by": "shipapp-router",
+                    "strategy": combo.strategy.code(),
+                    "free_first": combo.free_first,
+                }),
+            )
+            .await;
+        }
+    }
+    if cfg.combo_models.is_empty() {
+        let def = AiConfig::default_free_combo();
+        if def.id.eq_ignore_ascii_case(&model_id) {
+            return write_json(
+                stream,
+                200,
+                "OK",
+                allow_cors,
+                &[],
+                &json!({
+                    "id": def.id,
+                    "object": "model",
+                    "created": created,
+                    "owned_by": "shipapp-router",
+                    "strategy": def.strategy.code(),
+                    "free_first": def.free_first,
+                }),
+            )
+            .await;
+        }
+    }
+    if let Some(acc_id) = model_id.strip_prefix("account:")
+        && let Some(acc) = cfg
+            .accounts
+            .iter()
+            .find(|a| a.enabled && a.id.eq_ignore_ascii_case(acc_id))
+    {
+        return write_json(
+            stream,
+            200,
+            "OK",
+            allow_cors,
+            &[],
+            &json!({
+                "id": format!("account:{}", acc.id),
+                "object": "model",
+                "created": created,
+                "owned_by": acc.provider.code(),
+                "tier": acc.tier.code(),
+                "upstream_model": acc.model,
+            }),
+        )
+        .await;
+    }
+
+    write_openai_error(
+        stream,
+        404,
+        "Not Found",
+        allow_cors,
+        "invalid_request_error",
+        format!("Model '{model_id}' not found"),
+    )
+    .await
+}
+
+async fn handle_anthropic_messages(
+    stream: &mut TcpStream,
+    router: &Arc<AiRouter>,
+    cfg: &AiConfig,
+    allow_cors: bool,
+    body: &[u8],
+) -> Result<()> {
+    let parsed: Value = match serde_json::from_slice(body) {
+        Ok(v) => v,
+        Err(err) => {
+            return write_anthropic_error(
+                stream,
+                400,
+                "Bad Request",
+                allow_cors,
+                "invalid_request_error",
+                format!("Invalid JSON body: {err}"),
+            )
+            .await;
+        }
+    };
+
+    let raw_messages = match parsed["messages"].as_array() {
+        Some(arr) if !arr.is_empty() => arr,
+        _ => {
+            return write_anthropic_error(
+                stream,
+                400,
+                "Bad Request",
+                allow_cors,
+                "invalid_request_error",
+                "Missing or empty 'messages' array",
+            )
+            .await;
+        }
+    };
+
+    let mut messages = Vec::with_capacity(raw_messages.len() + 1);
+    if let Some(sys_str) = parsed.get("system").and_then(Value::as_str) {
+        if !sys_str.trim().is_empty() {
+            messages.push(ChatMessage::system(sys_str));
+        }
+    } else if let Some(sys_arr) = parsed.get("system").and_then(Value::as_array) {
+        let joined = sys_arr
+            .iter()
+            .filter_map(|b| b.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if !joined.trim().is_empty() {
+            messages.push(ChatMessage::system(joined));
+        }
+    }
+
+    for item in raw_messages {
+        let role = item["role"].as_str().unwrap_or("user").to_string();
+        let content = if let Some(s) = item["content"].as_str() {
+            s.to_string()
+        } else if let Some(blocks) = item["content"].as_array() {
+            blocks
+                .iter()
+                .filter_map(|b| {
+                    let ty = b.get("type").and_then(Value::as_str).unwrap_or("text");
+                    if ty == "text" {
+                        b.get("text").and_then(Value::as_str)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            String::new()
+        };
+        messages.push(ChatMessage { role, content });
+    }
+
+    let req_model = parsed["model"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| cfg.gateway.default_model.clone());
+    let stream_flag = parsed["stream"].as_bool().unwrap_or(false);
+    let opts = ChatOptions {
+        temperature: parsed["temperature"].as_f64().map(|v| v as f32),
+        max_tokens: parsed["max_tokens"].as_u64().map(|v| v as u32),
+        expect_json: false,
+    };
+
+    let routed = match router
+        .chat_with_config(cfg, Some(&req_model), &messages, &opts)
+        .await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            let msg = err.to_string();
+            let lower = msg.to_ascii_lowercase();
+            let (code, reason, err_type) = if is_limit_error_msg(&lower) {
+                (429, "Too Many Requests", "rate_limit_error")
+            } else {
+                (502, "Bad Gateway", "api_error")
+            };
+            return write_anthropic_error(stream, code, reason, allow_cors, err_type, msg).await;
+        }
+    };
+
+    let created = unix_now_secs();
+    let msg_id = format!("msg_shipapp_{created}_{}", routed.latency_ms);
+    let extra_headers = [
+        ("X-ShipApp-Account", routed.account_id.clone()),
+        ("X-ShipApp-Provider", routed.provider.code().to_string()),
+        ("X-ShipApp-Model", routed.model_used.clone()),
+        (
+            "X-ShipApp-Failovers",
+            routed.failover_attempts.saturating_sub(1).to_string(),
+        ),
+        (
+            "X-ShipApp-Tokens-Used",
+            routed.usage.total_tokens.to_string(),
+        ),
+        (
+            "X-ShipApp-Quota-Pct",
+            format!("{:.1}", routed.quota_usage_pct),
+        ),
+    ];
+
+    if stream_flag {
+        let mut head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n{}",
+            cors_headers(allow_cors)
+        );
+        for (k, v) in &extra_headers {
+            let safe_v = v.replace(['\r', '\n'], " ");
+            head.push_str(&format!("{k}: {safe_v}\r\n"));
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes()).await?;
+
+        let msg_start = json!({
+            "type": "message_start",
+            "message": {
+                "id": msg_id,
+                "type": "message",
+                "role": "assistant",
+                "content": [],
+                "model": req_model,
+                "stop_reason": null,
+                "stop_sequence": null,
+                "usage": {
+                    "input_tokens": routed.usage.prompt_tokens,
+                    "output_tokens": 0,
+                }
+            }
+        });
+        let block_start = json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": { "type": "text", "text": "" }
+        });
+        stream
+            .write_all(
+                format!(
+                    "event: message_start\ndata: {msg_start}\n\nevent: content_block_start\ndata: {block_start}\n\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+
+        let chars: Vec<char> = routed.content.chars().collect();
+        for piece in chars.chunks(64) {
+            let text_piece: String = piece.iter().collect();
+            let delta = json!({
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": { "type": "text_delta", "text": text_piece }
+            });
+            stream
+                .write_all(format!("event: content_block_delta\ndata: {delta}\n\n").as_bytes())
+                .await?;
+        }
+
+        let block_stop = json!({ "type": "content_block_stop", "index": 0 });
+        let msg_delta = json!({
+            "type": "message_delta",
+            "delta": { "stop_reason": "end_turn", "stop_sequence": null },
+            "usage": { "output_tokens": routed.usage.completion_tokens }
+        });
+        let msg_stop = json!({ "type": "message_stop" });
+        stream
+            .write_all(
+                format!(
+                    "event: content_block_stop\ndata: {block_stop}\n\nevent: message_delta\ndata: {msg_delta}\n\nevent: message_stop\ndata: {msg_stop}\n\n"
+                )
+                .as_bytes(),
+            )
+            .await?;
+        stream.flush().await?;
+        return Ok(());
+    }
+
+    let resp_json = json!({
+        "id": msg_id,
+        "type": "message",
+        "role": "assistant",
+        "model": req_model,
+        "content": [{
+            "type": "text",
+            "text": routed.content,
+        }],
+        "stop_reason": "end_turn",
+        "stop_sequence": null,
+        "usage": {
+            "input_tokens": routed.usage.prompt_tokens,
+            "output_tokens": routed.usage.completion_tokens,
+        },
+        "shipapp_router": {
+            "account_id": routed.account_id,
+            "account_label": routed.account_label,
+            "provider": routed.provider.code(),
+            "model_used": routed.model_used,
+            "proxy": routed.proxy_hint,
+            "latency_ms": routed.latency_ms,
+            "failover_attempts": routed.failover_attempts,
+            "failover_notes": routed.failover_notes,
+            "usage": routed.usage,
+            "estimated_cost_usd": routed.estimated_cost_usd,
+            "quota_usage_pct": routed.quota_usage_pct,
+        }
+    });
+    write_json(stream, 200, "OK", allow_cors, &extra_headers, &resp_json).await
 }

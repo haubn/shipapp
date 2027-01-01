@@ -14,7 +14,7 @@ use shipapp_ai::{
 use shipapp_core::{DeviceTarget, RenderEngine, ShipProject, built_in_templates};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -1603,6 +1603,385 @@ fn local_openai_gateway_quota_endpoints_and_real_usage() {
         handle.stop();
     });
 }
+
+#[test]
+fn router_request_logs_proxy_cooldown_and_quota_csv_export() {
+    run_async(async {
+        let (healthy_proxy_url, healthy_reqs) = spawn_mock_http(|req| {
+            if req.path_and_query.starts_with("http://") {
+                if req.method == "GET" {
+                    return (204, String::new());
+                }
+                (
+                    200,
+                    json!({
+                        "choices": [{ "message": { "content": "ok-via-healthy-proxy" } }],
+                        "usage": {
+                            "prompt_tokens": 40,
+                            "completion_tokens": 10,
+                            "total_tokens": 50
+                        }
+                    })
+                    .to_string(),
+                )
+            } else {
+                (400, json!({ "error": { "message": "not proxied" } }).to_string())
+            }
+        })
+        .await;
+
+        let dead_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+
+        let healthy_auth_proxy = healthy_proxy_url.replace("http://", "http://u:mysecretpw@");
+        let dead_auth_proxy = format!("http://deaduser:deadpass@127.0.0.1:{dead_port}");
+
+        // 1. Proxy connectivity helper checks
+        let ok_chk = shipapp_ai::test_proxy_connectivity(
+            &healthy_auth_proxy,
+            Some("http://upstream-target.local/ping"),
+        )
+        .await;
+        assert!(ok_chk.ok, "expected healthy proxy ok, got: {:?}", ok_chk.error);
+        assert!(ok_chk.masked_proxy.contains("***"));
+        assert!(!ok_chk.masked_proxy.contains("mysecretpw"));
+
+        let socks_chk = shipapp_ai::test_proxy_connectivity("socks5://127.0.0.1:1080", None).await;
+        assert!(!socks_chk.ok);
+        assert!(socks_chk.error.unwrap_or_default().contains("SOCKS"));
+
+        let dead_chk = shipapp_ai::test_proxy_connectivity(
+            &dead_auth_proxy,
+            Some("http://upstream-target.local/ping"),
+        )
+        .await;
+        assert!(!dead_chk.ok);
+        assert!(!dead_chk.masked_proxy.contains("deadpass"));
+        assert!(
+            !dead_chk
+                .error
+                .unwrap_or_default()
+                .contains("deadpass"),
+            "proxy password must be redacted from error text"
+        );
+
+        // 2. Proxy pool cooldown + failover + request logs + CSV export
+        let cfg = AiConfig {
+            use_router: true,
+            rotate_proxy_pool: true,
+            proxy_pool: vec![dead_auth_proxy, healthy_auth_proxy],
+            accounts: vec![
+                shipapp_ai::AiAccount {
+                    id: "pool-1".into(),
+                    label: "Pool Account 1".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "secret-key-xyz".into(),
+                    base_url: "http://upstream-target.local/v1".into(),
+                    model: "m-pool-1".into(),
+                    enabled: true,
+                    priority: 1,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    ..Default::default()
+                },
+                shipapp_ai::AiAccount {
+                    id: "pool-2".into(),
+                    label: "Pool Account 2".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "secret-key-xyz".into(),
+                    base_url: "http://upstream-target.local/v1".into(),
+                    model: "m-pool-2".into(),
+                    enabled: true,
+                    priority: 2,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    ..Default::default()
+                },
+            ],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "pool-combo".into(),
+                name: "Pool Combo".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 4,
+                enabled: true,
+            }],
+            active_combo_model: Some("pool-combo".into()),
+            ..Default::default()
+        };
+
+        let router = shipapp_ai::AiRouter::new(cfg);
+        let msgs = [shipapp_ai::ChatMessage::user("hello pool")];
+        let opts = shipapp_ai::ChatOptions::default();
+
+        // Call 1: hits dead proxy on pool-1 -> cools down dead proxy -> fails over to pool-2 via healthy proxy
+        let r1 = router.chat(Some("pool-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r1.content, "ok-via-healthy-proxy");
+        assert_eq!(r1.failover_attempts, 2);
+        assert!(router.status_snapshot().active_proxy_cooldowns >= 1);
+
+        // Call 2: skips cooled-down dead proxy and succeeds in 1 attempt
+        let r2 = router.chat(Some("pool-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r2.content, "ok-via-healthy-proxy");
+        assert_eq!(r2.failover_attempts, 1);
+        assert!(healthy_reqs.lock().await.len() >= 2);
+
+        // 3. Verify request logs (newest-first, zero secrets)
+        let logs = router.recent_logs(10);
+        assert_eq!(logs.len(), 2);
+        assert!(logs[0].ok);
+        assert_eq!(logs[0].total_tokens, 50);
+        assert_eq!(logs[0].failover_attempts, 1);
+        assert_eq!(logs[1].failover_attempts, 2);
+        let logs_json = serde_json::to_string(&logs).unwrap();
+        assert!(!logs_json.contains("secret-key-xyz"));
+        assert!(!logs_json.contains("deadpass"));
+        assert!(!logs_json.contains("mysecretpw"));
+
+        // 4. Verify CSV export (header + account rows + zero secrets)
+        let csv = router.quota_snapshot().to_csv();
+        assert!(csv.starts_with("day_key,month_key,account_id,label,provider,tier,model,"));
+        assert!(csv.contains("pool-2,Pool Account 2,"));
+        assert!(!csv.contains("secret-key-xyz"));
+        assert!(!csv.contains("deadpass"));
+        assert!(!csv.contains("mysecretpw"));
+
+        // 5. Clear logs
+        router.clear_logs();
+        assert!(router.recent_logs(10).is_empty());
+    });
+}
+
+#[test]
+fn local_gateway_anthropic_messages_models_by_id_and_logs() {
+    run_async(async {
+        let saw_developer_role = Arc::new(AtomicBool::new(false));
+        let saw_system_role = Arc::new(AtomicBool::new(false));
+        let saw_dev_c = saw_developer_role.clone();
+        let saw_sys_c = saw_system_role.clone();
+
+        let (ok_url, _) = spawn_mock_http(move |req| {
+            if let Ok(body) = serde_json::from_str::<Value>(&req.body)
+                && let Some(msgs) = body["messages"].as_array()
+            {
+                for m in msgs {
+                    if m["role"].as_str() == Some("developer") {
+                        saw_dev_c.store(true, Ordering::SeqCst);
+                    }
+                    if m["role"].as_str() == Some("system") {
+                        saw_sys_c.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "Anthropic compatible reply!" } }],
+                    "usage": {
+                        "prompt_tokens": 25,
+                        "completion_tokens": 15,
+                        "total_tokens": 40
+                    }
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let token = shipapp_ai::generate_gateway_token();
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![shipapp_ai::AiAccount {
+                id: "anth-acc-1".into(),
+                label: "Anthropic Compat Upstream".into(),
+                provider: AiProviderKind::OpenAiCompatible,
+                tier: shipapp_ai::AccountTier::Free,
+                api_key: "upstream-secret-999".into(),
+                base_url: ok_url,
+                model: "m-anth".into(),
+                ..Default::default()
+            }],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "shipapp-free-auto".into(),
+                name: "Free Auto".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 2,
+                enabled: true,
+            }],
+            active_combo_model: Some("shipapp-free-auto".into()),
+            gateway: shipapp_ai::LocalGatewayConfig {
+                bind_host: "127.0.0.1".into(),
+                port,
+                require_auth: true,
+                api_key: token.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let router = Arc::new(shipapp_ai::AiRouter::new(cfg));
+        let handle = shipapp_ai::start_gateway(router).await.unwrap();
+        let base = handle.local_base_url();
+        let http = reqwest::Client::new();
+
+        // GET /v1/models/<id>
+        let m_ok = http
+            .get(format!("{base}/models/shipapp-free-auto"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(m_ok.status().as_u16(), 200);
+        let m_ok_json: Value = m_ok.json().await.unwrap();
+        assert_eq!(m_ok_json["id"], "shipapp-free-auto");
+
+        let m_acct = http
+            .get(format!("{base}/models/account%3Aanth-acc-1"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(m_acct.status().as_u16(), 200);
+        let m_acct_json: Value = m_acct.json().await.unwrap();
+        assert_eq!(m_acct_json["id"], "account:anth-acc-1");
+
+        let m_missing = http
+            .get(format!("{base}/models/does-not-exist"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(m_missing.status().as_u16(), 404);
+
+        // POST /v1/messages (non-streaming Anthropic Messages API)
+        let anth_resp = http
+            .post(format!("{base}/messages"))
+            .header("x-api-key", &token)
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "max_tokens": 128,
+                "system": "Be brief",
+                "messages": [{
+                    "role": "user",
+                    "content": [{ "type": "text", "text": "Hi Claude compat" }]
+                }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(anth_resp.status().as_u16(), 200);
+        let anth_json: Value = anth_resp.json().await.unwrap();
+        assert_eq!(anth_json["type"], "message");
+        assert_eq!(anth_json["role"], "assistant");
+        assert_eq!(anth_json["content"][0]["type"], "text");
+        assert_eq!(anth_json["content"][0]["text"], "Anthropic compatible reply!");
+        assert_eq!(anth_json["usage"]["input_tokens"], 25);
+        assert_eq!(anth_json["usage"]["output_tokens"], 15);
+        assert_eq!(anth_json["stop_reason"], "end_turn");
+
+        // POST /v1/messages (streaming SSE)
+        let sse_resp = http
+            .post(format!("{base}/messages"))
+            .header("x-api-key", &token)
+            .header("anthropic-version", "2023-06-01")
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "stream": true,
+                "max_tokens": 128,
+                "messages": [{ "role": "user", "content": "Stream test" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_resp.status().as_u16(), 200);
+        let ctype = sse_resp
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        assert!(ctype.contains("text/event-stream"), "unexpected content-type: {ctype}");
+        let sse_body = sse_resp.text().await.unwrap();
+        assert!(sse_body.contains("event: message_start"));
+        assert!(sse_body.contains("event: content_block_delta"));
+        assert!(sse_body.contains("Anthropic compatible reply!"));
+        assert!(sse_body.contains("event: message_stop"));
+
+        // POST /v1/chat/completions with role: "developer" -> normalized to "system"
+        saw_developer_role.store(false, Ordering::SeqCst);
+        saw_system_role.store(false, Ordering::SeqCst);
+        let dev_resp = http
+            .post(format!("{base}/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "messages": [
+                    { "role": "developer", "content": "Act concisely." },
+                    { "role": "user", "content": "Test developer role" }
+                ]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(dev_resp.status().as_u16(), 200);
+        assert!(
+            !saw_developer_role.load(Ordering::SeqCst),
+            "role 'developer' must be normalized before upstream"
+        );
+        assert!(
+            saw_system_role.load(Ordering::SeqCst),
+            "normalized 'system' role expected upstream"
+        );
+
+        // GET /v1/router/logs?limit=10 (no secrets)
+        let logs_resp = http
+            .get(format!("{base}/router/logs?limit=10"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(logs_resp.status().as_u16(), 200);
+        let logs_text = logs_resp.text().await.unwrap();
+        assert!(!logs_text.contains("upstream-secret-999"));
+        assert!(!logs_text.contains(&token));
+        let logs_json: Value = serde_json::from_str(&logs_text).unwrap();
+        assert!(logs_json["count"].as_u64().unwrap_or(0) >= 3);
+
+        // POST /v1/router/logs/clear
+        let clr_resp = http
+            .post(format!("{base}/router/logs/clear"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(clr_resp.status().as_u16(), 200);
+        let clr_json: Value = clr_resp.json().await.unwrap();
+        assert_eq!(clr_json["ok"], true);
+
+        let after_resp = http
+            .get(format!("{base}/router/logs?limit=10"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        let after_json: Value = after_resp.json().await.unwrap();
+        assert_eq!(after_json["count"], 0);
+
+        handle.stop();
+    });
+}
+
 
 
 

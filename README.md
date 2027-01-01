@@ -85,11 +85,14 @@
    - Instant **Dark / Light theme** switcher.
 8. **MCP Server for Google Play Console & Apple App Store Connect (`shipapp-mcp`)**
    - Pure-Rust headless **Model Context Protocol (MCP)** stdio server (`rustls`, `ring` RS256, `p256` ES256 — zero OpenSSL or GUI dependencies) packaged as both `shipapp-mcp` and `shipapp mcp`.
-   - Exposes **45 tools**, **4 resources**, and **4 prompts** covering Google Play Android Publisher API v3 (edits, listings, screenshots/icons/Feature Graphic uploads, tracks, AAB bundles, reviews), Apple App Store Connect API v1 (apps, versions, localizations, 3-step screenshot uploads with MD5 verification, builds, TestFlight beta groups, reviews, review submissions), ShipApp validation/export/sync bridges (including localized SEO metadata), and **9 AI Assistant tools** (including `ai_generate_localized_store_pack` and `ai_autopublish_to_stores`).
+   - Exposes **48 tools**, **4 resources**, and **4 prompts** covering Google Play Android Publisher API v3 (edits, listings, screenshots/icons/Feature Graphic uploads, tracks, AAB bundles, reviews), Apple App Store Connect API v1 (apps, versions, localizations, 3-step screenshot uploads with MD5 verification, builds, TestFlight beta groups, reviews, review submissions), ShipApp validation/export/sync bridges (including localized SEO metadata), and **12 AI Assistant tools** (including `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status`, and `ai_quota_reset`).
    - Safe defaults: uncommitted edits (`commit=false` / `commit_google_play=false`), dry-run asset sync & AI autopublish (`dry_run=true`), draft App Review submissions (`confirm_submit=false`), zero secret logging, and zero Bearer-token forwarding to pre-signed Apple upload URLs. See **[docs/MCP.md](docs/MCP.md)** for full setup and client configs.
-9. **Multi-Provider AI Studio & CLI (`shipapp-ai`)**
+9. **Multi-Provider AI Studio, Smart Router, Quotas & Local Gateway (`shipapp-ai`)**
    - Connect **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Ollama** (local), or any **OpenAI-compatible** endpoint via the **`AI Studio`** tab (`Cmd/Ctrl+5`), `~/.config/shipapp/ai_config.json` (`0600`), or environment variables (`SHIPAPP_AI_*`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`).
-   - Built-in workflows: **ASO/SEO Copywriter** (persists `store_listings` & exports Fastlane metadata files), **1-Click Translate & Full SEO Pack** (32 locales + optional per-locale AI backgrounds via `localized_background_images`), **Design & Layout Director** (picks from 100 presets, undoable), **AI Image Generation** (all locales or active-locale scoped), **automated Google Play & App Store Connect publishing**, **review reply drafting**, and **metadata optimization**. See **[docs/AI.md](docs/AI.md)**.
+   - **Multi-Account Free-First Router & Anti-Ban Proxy Pool**: 1-click free-tier presets (`Gemini`, `Groq`, `OpenRouter`, `Cerebras`, `GitHub Models`, `Mistral`, `Ollama`), virtual **Combo Models** with automatic 429/quota failover, per-account or rotating HTTP/HTTPS proxy pool with 120s auto-cooldown and **Test Proxies** (`shipapp ai proxy-test`), and `role: "developer"` normalization.
+   - **Per-API Quota Manager & CSV Export**: tracks RPM, RPD, monthly requests, TPM, TPD, monthly tokens, USD budgets & `$/Img` pricing in a local `0600` ledger (`ai_quota_usage.json`) with **Export CSV** (`shipapp ai quota-export`).
+   - **Local / LAN OpenAI & Anthropic Gateway**: built-in HTTP server (auto-starts when enabled) exposing `/v1/chat/completions` (SSE), `/v1/messages` (Anthropic JSON/SSE), `/v1/models/<id>`, `/v1/images/generations`, `/v1/router/quotas`, and `/v1/router/logs` with 1-click copy snippets and live request/failover logs.
+   - Built-in workflows: **ASO/SEO Copywriter**, **1-Click Translate & Full SEO Pack** (32 locales + per-locale AI backgrounds), **Design & Layout Director** (100 presets, undoable), **AI Image Generation**, **automated Google Play & App Store Connect publishing**, **review reply drafting**, and **metadata optimization**. See **[docs/AI.md](docs/AI.md)**.
 
 ## 2026 Store Asset Specifications
 
@@ -155,7 +158,7 @@ cargo build -p shipapp-mcp --release
 # or: cargo run -- mcp
 ```
 
-Full setup instructions, environment variables, Antigravity/Claude/Cursor/VS Code configs, and the 45-tool reference live in **[docs/MCP.md](docs/MCP.md)**.
+Full setup instructions, environment variables, Antigravity/Claude/Cursor/VS Code configs, and the 48-tool reference live in **[docs/MCP.md](docs/MCP.md)**.
 
 ### AI CLI Quickstart (`shipapp ai`)
 ```bash

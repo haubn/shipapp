@@ -317,12 +317,37 @@ impl AccountRuntimeState {
     }
 }
 
+const MAX_REQUEST_LOGS: usize = 200;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RouterRequestLogEntry {
+    pub timestamp_unix: u64,
+    pub kind: String,
+    pub combo_model: String,
+    pub account_id: Option<String>,
+    pub account_label: Option<String>,
+    pub provider: Option<String>,
+    pub model_used: Option<String>,
+    pub proxy_hint: Option<String>,
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    pub estimated_cost_usd: f64,
+    pub latency_ms: u64,
+    pub failover_attempts: usize,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub failover_notes: Vec<String>,
+}
+
 #[derive(Default)]
 struct MetricsInner {
     accounts: HashMap<String, AccountRuntimeState>,
     cursors: HashMap<String, usize>,
     proxy_cursor: usize,
     http_clients: HashMap<String, reqwest::Client>,
+    recent_logs: VecDeque<RouterRequestLogEntry>,
+    proxy_cooldowns: HashMap<String, Instant>,
 }
 
 /// Shared runtime counters, quota ledgers, cooldowns, round-robin cursors, and pooled HTTP/proxy clients.
@@ -411,11 +436,48 @@ impl SharedRouterMetrics {
                 }
                 state.usage.reset(scope, &day_key, &month_key);
             }
-            // If resetting a specific account that had no runtime entry yet, leave clean.
+            if clear_runtime && needle.is_none() {
+                guard.proxy_cooldowns.clear();
+            }
         }
         if !matches!(scope, QuotaResetScope::Cooldowns) {
             self.persist_if_configured();
         }
+    }
+
+    pub fn record_log(&self, entry: RouterRequestLogEntry) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.recent_logs.push_back(entry);
+        while guard.recent_logs.len() > MAX_REQUEST_LOGS {
+            guard.recent_logs.pop_front();
+        }
+    }
+
+    pub fn recent_logs(&self, limit: usize) -> Vec<RouterRequestLogEntry> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .recent_logs
+            .iter()
+            .rev()
+            .take(limit.clamp(1, MAX_REQUEST_LOGS))
+            .cloned()
+            .collect()
+    }
+
+    pub fn clear_logs(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.recent_logs.clear();
+    }
+
+    pub fn mark_proxy_unhealthy(&self, proxy_url: &str, cooldown_secs: u64) {
+        let key = proxy_url.trim();
+        if key.is_empty() || cooldown_secs == 0 {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .proxy_cooldowns
+            .insert(key.to_string(), Instant::now() + Duration::from_secs(cooldown_secs));
     }
 
     fn pooled_client(&self, proxy_url: Option<&str>) -> Result<reqwest::Client> {
@@ -447,10 +509,24 @@ impl SharedRouterMetrics {
         if pool.is_empty() {
             return None;
         }
+        let now = Instant::now();
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let idx = guard.proxy_cursor % pool.len();
-        guard.proxy_cursor = guard.proxy_cursor.wrapping_add(1);
-        Some(pool[idx].clone())
+        guard.proxy_cooldowns.retain(|_, until| *until > now);
+
+        let len = pool.len();
+        let start = guard.proxy_cursor % len;
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            let cand = &pool[idx];
+            if !guard.proxy_cooldowns.contains_key(cand.trim()) {
+                guard.proxy_cursor = (idx + 1) % len;
+                return Some(cand.clone());
+            }
+        }
+        // All proxies are cooling down: fall back round-robin so requests still attempt.
+        let fallback = pool[start].clone();
+        guard.proxy_cursor = (start + 1) % len;
+        Some(fallback)
     }
 }
 
@@ -547,6 +623,7 @@ pub struct RouterStatusSnapshot {
     pub router_enabled: bool,
     pub active_combo_model: Option<String>,
     pub proxy_pool_count: usize,
+    pub active_proxy_cooldowns: usize,
     pub rotate_proxy_pool: bool,
     pub healthy_accounts: usize,
     pub total_accounts: usize,
@@ -603,6 +680,14 @@ impl AiRouter {
         self.metrics.reset_quota(account_id, scope);
     }
 
+    pub fn recent_logs(&self, limit: usize) -> Vec<RouterRequestLogEntry> {
+        self.metrics.recent_logs(limit)
+    }
+
+    pub fn clear_logs(&self) {
+        self.metrics.clear_logs();
+    }
+
     pub async fn chat(
         &self,
         combo_model_id: Option<&str>,
@@ -625,13 +710,34 @@ impl AiRouter {
             self.select_candidates(config, combo_model_id, false);
 
         if ordered.is_empty() {
-            if !skipped_notes.is_empty() {
-                bail!(
+            let err_msg = if !skipped_notes.is_empty() {
+                format!(
                     "All configured AI accounts for '{combo_key}' are currently unavailable or rate-limited: {}",
                     skipped_notes.join("; ")
-                );
-            }
-            bail!("No enabled ready AI accounts configured for '{combo_key}'.");
+                )
+            } else {
+                format!("No enabled ready AI accounts configured for '{combo_key}'.")
+            };
+            self.metrics.record_log(RouterRequestLogEntry {
+                timestamp_unix: unix_now_secs(),
+                kind: "chat".to_string(),
+                combo_model: combo_key,
+                account_id: None,
+                account_label: None,
+                provider: None,
+                model_used: None,
+                proxy_hint: None,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+                estimated_cost_usd: 0.0,
+                latency_ms: 0,
+                failover_attempts: 0,
+                ok: false,
+                error: Some(err_msg.chars().take(240).collect()),
+                failover_notes: skipped_notes,
+            });
+            bail!("{err_msg}");
         }
 
         let mut failover_notes = skipped_notes;
@@ -651,6 +757,9 @@ impl AiRouter {
                 Ok(c) => c,
                 Err(err) => {
                     let msg = err.to_string();
+                    if let Some(ref p) = eff_proxy {
+                        self.metrics.mark_proxy_unhealthy(p, 120);
+                    }
                     self.metrics
                         .inner
                         .lock()
@@ -704,6 +813,25 @@ impl AiRouter {
                             done_now,
                         );
                     self.metrics.persist_if_configured();
+                    self.metrics.record_log(RouterRequestLogEntry {
+                        timestamp_unix: unix_now_secs(),
+                        kind: "chat".to_string(),
+                        combo_model: combo_key,
+                        account_id: Some(cand.account.id.clone()),
+                        account_label: Some(cand.account.label.clone()),
+                        provider: Some(cand.account.provider.code().to_string()),
+                        model_used: Some(eff_model.clone()),
+                        proxy_hint: proxy_hint.clone(),
+                        prompt_tokens: direct_resp.usage.prompt_tokens,
+                        completion_tokens: direct_resp.usage.completion_tokens,
+                        total_tokens: direct_resp.usage.total_tokens,
+                        estimated_cost_usd,
+                        latency_ms,
+                        failover_attempts: attempts,
+                        ok: true,
+                        error: None,
+                        failover_notes: failover_notes.clone(),
+                    });
 
                     return Ok(RoutedChatResult {
                         content: direct_resp.content,
@@ -723,6 +851,13 @@ impl AiRouter {
                 Err(err) => {
                     let (kind, retry_after) = classify_error(&err);
                     let err_text = err.to_string();
+                    if let Some(ref p) = eff_proxy
+                        && err
+                            .downcast_ref::<UpstreamError>()
+                            .is_some_and(|u| u.is_network_or_proxy)
+                    {
+                        self.metrics.mark_proxy_unhealthy(p, 120);
+                    }
                     let fail_now = Instant::now();
                     self.metrics
                         .inner
@@ -743,16 +878,55 @@ impl AiRouter {
                     ));
 
                     if !kind.should_failover() {
+                        self.metrics.record_log(RouterRequestLogEntry {
+                            timestamp_unix: unix_now_secs(),
+                            kind: "chat".to_string(),
+                            combo_model: combo_key,
+                            account_id: Some(cand.account.id),
+                            account_label: Some(cand.account.label),
+                            provider: Some(cand.account.provider.code().to_string()),
+                            model_used: Some(eff_model),
+                            proxy_hint,
+                            prompt_tokens: 0,
+                            completion_tokens: 0,
+                            total_tokens: 0,
+                            estimated_cost_usd: 0.0,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            failover_attempts: attempts,
+                            ok: false,
+                            error: Some(err_text.chars().take(240).collect()),
+                            failover_notes,
+                        });
                         return Err(err);
                     }
                 }
             }
         }
 
-        bail!(
+        let err_msg = format!(
             "All {attempts} failover attempt(s) for '{combo_key}' failed: {}",
             failover_notes.join(" | ")
-        )
+        );
+        self.metrics.record_log(RouterRequestLogEntry {
+            timestamp_unix: unix_now_secs(),
+            kind: "chat".to_string(),
+            combo_model: combo_key,
+            account_id: None,
+            account_label: None,
+            provider: None,
+            model_used: None,
+            proxy_hint: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            estimated_cost_usd: 0.0,
+            latency_ms: 0,
+            failover_attempts: attempts,
+            ok: false,
+            error: Some(err_msg.chars().take(240).collect()),
+            failover_notes,
+        });
+        bail!("{err_msg}")
     }
 
     pub async fn generate_image(
@@ -777,13 +951,34 @@ impl AiRouter {
             self.select_candidates(config, combo_model_id, true);
 
         if ordered.is_empty() {
-            if !skipped_notes.is_empty() {
-                bail!(
+            let err_msg = if !skipped_notes.is_empty() {
+                format!(
                     "All image-capable AI accounts for '{combo_key}' are unavailable: {}",
                     skipped_notes.join("; ")
-                );
-            }
-            bail!("No enabled image-capable AI accounts configured for '{combo_key}'.");
+                )
+            } else {
+                format!("No enabled image-capable AI accounts configured for '{combo_key}'.")
+            };
+            self.metrics.record_log(RouterRequestLogEntry {
+                timestamp_unix: unix_now_secs(),
+                kind: "image".to_string(),
+                combo_model: combo_key,
+                account_id: None,
+                account_label: None,
+                provider: None,
+                model_used: None,
+                proxy_hint: None,
+                prompt_tokens: 0,
+                completion_tokens: 0,
+                total_tokens: 0,
+                estimated_cost_usd: 0.0,
+                latency_ms: 0,
+                failover_attempts: 0,
+                ok: false,
+                error: Some(err_msg.chars().take(240).collect()),
+                failover_notes: skipped_notes,
+            });
+            bail!("{err_msg}");
         }
 
         let mut failover_notes = skipped_notes;
@@ -799,6 +994,9 @@ impl AiRouter {
             let http = match self.metrics.pooled_client(eff_proxy.as_deref()) {
                 Ok(c) => c,
                 Err(err) => {
+                    if let Some(ref p) = eff_proxy {
+                        self.metrics.mark_proxy_unhealthy(p, 120);
+                    }
                     failover_notes.push(format!("{}: proxy error ({err})", cand.account.label));
                     continue;
                 }
@@ -833,6 +1031,25 @@ impl AiRouter {
                         .or_default()
                         .record_image_success(&cand.account, latency_ms, &img_model);
                     self.metrics.persist_if_configured();
+                    self.metrics.record_log(RouterRequestLogEntry {
+                        timestamp_unix: unix_now_secs(),
+                        kind: "image".to_string(),
+                        combo_model: combo_key,
+                        account_id: Some(cand.account.id.clone()),
+                        account_label: Some(cand.account.label.clone()),
+                        provider: Some(cand.account.provider.code().to_string()),
+                        model_used: Some(img_model.clone()),
+                        proxy_hint: proxy_hint.clone(),
+                        prompt_tokens: 0,
+                        completion_tokens: 0,
+                        total_tokens: 0,
+                        estimated_cost_usd,
+                        latency_ms,
+                        failover_attempts: attempts,
+                        ok: true,
+                        error: None,
+                        failover_notes: failover_notes.clone(),
+                    });
                     return Ok(RoutedImageResult {
                         image,
                         account_id: cand.account.id,
@@ -849,6 +1066,13 @@ impl AiRouter {
                 Err(err) => {
                     let (kind, retry_after) = classify_error(&err);
                     let err_text = err.to_string();
+                    if let Some(ref p) = eff_proxy
+                        && err
+                            .downcast_ref::<UpstreamError>()
+                            .is_some_and(|u| u.is_network_or_proxy)
+                    {
+                        self.metrics.mark_proxy_unhealthy(p, 120);
+                    }
                     self.metrics
                         .inner
                         .lock()
@@ -871,16 +1095,55 @@ impl AiRouter {
                         kind.label()
                     ));
                     if !kind.should_failover() {
+                        self.metrics.record_log(RouterRequestLogEntry {
+                            timestamp_unix: unix_now_secs(),
+                            kind: "image".to_string(),
+                            combo_model: combo_key,
+                            account_id: Some(cand.account.id),
+                            account_label: Some(cand.account.label),
+                            provider: Some(cand.account.provider.code().to_string()),
+                            model_used: Some(img_model),
+                            proxy_hint,
+                            prompt_tokens: 0,
+                            completion_tokens: 0,
+                            total_tokens: 0,
+                            estimated_cost_usd: 0.0,
+                            latency_ms: started.elapsed().as_millis() as u64,
+                            failover_attempts: attempts,
+                            ok: false,
+                            error: Some(err_text.chars().take(240).collect()),
+                            failover_notes,
+                        });
                         return Err(err);
                     }
                 }
             }
         }
 
-        bail!(
+        let err_msg = format!(
             "All {attempts} image failover attempt(s) for '{combo_key}' failed: {}",
             failover_notes.join(" | ")
-        )
+        );
+        self.metrics.record_log(RouterRequestLogEntry {
+            timestamp_unix: unix_now_secs(),
+            kind: "image".to_string(),
+            combo_model: combo_key,
+            account_id: None,
+            account_label: None,
+            provider: None,
+            model_used: None,
+            proxy_hint: None,
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            total_tokens: 0,
+            estimated_cost_usd: 0.0,
+            latency_ms: 0,
+            failover_attempts: attempts,
+            ok: false,
+            error: Some(err_msg.chars().take(240).collect()),
+            failover_notes,
+        });
+        bail!("{err_msg}")
     }
 
     fn resolve_proxy(&self, config: &AiConfig, account: &AiAccount) -> Option<String> {
@@ -1181,10 +1444,14 @@ impl AiRouter {
             });
         }
 
+        guard.proxy_cooldowns.retain(|_, until| *until > now);
+        let active_proxy_cooldowns = guard.proxy_cooldowns.len();
+
         RouterStatusSnapshot {
             router_enabled: cfg.use_router,
             active_combo_model: cfg.active_combo_model.clone(),
             proxy_pool_count: cfg.proxy_pool.len(),
+            active_proxy_cooldowns,
             rotate_proxy_pool: cfg.rotate_proxy_pool,
             healthy_accounts: healthy_count,
             total_accounts: cfg.accounts.len(),

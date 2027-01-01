@@ -721,7 +721,7 @@ fn mcp_stdio_protocol_tools_resources_prompts_and_bridge() {
     // 15 messages minus 1 notification = 14 responses
     assert_eq!(lines.len(), 14);
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 45);
+    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 48);
     assert_eq!(lines[3]["result"]["resources"].as_array().unwrap().len(), 4);
     assert_eq!(lines[7]["result"]["prompts"].as_array().unwrap().len(), 4);
 
@@ -796,6 +796,23 @@ fn mcp_ai_tools_execute_against_mock_openai() {
         assert!(!err);
         assert_eq!(st["configured"], true);
         assert!(!st.to_string().contains("sk-mcp-mock-123456"));
+
+        let (rst, err) = call_tool_json(&server, 10, "ai_router_status", json!({})).await;
+        assert!(!err && rst.get("healthy_accounts").is_some());
+        assert!(!rst.to_string().contains("sk-mcp-mock-123456"));
+
+        let (qst, err) = call_tool_json(&server, 11, "ai_quota_status", json!({})).await;
+        assert!(!err && qst.get("day_key").is_some() && qst.get("month_key").is_some());
+        assert!(!qst.to_string().contains("sk-mcp-mock-123456"));
+
+        let (qrst, err) = call_tool_json(
+            &server,
+            12,
+            "ai_quota_reset",
+            json!({ "scope": "cooldowns" }),
+        )
+        .await;
+        assert!(!err && qrst["ok"] == true && qrst["scope"] == "cooldowns");
 
         let (aso, err) = call_tool_json(
             &server,

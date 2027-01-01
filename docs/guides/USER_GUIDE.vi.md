@@ -253,6 +253,20 @@ Mở thẻ **`AI Studio`** (`Cmd/Ctrl+5`) để kết nối nhà cung cấp AI �
 
 Toàn bộ metadata SEO, giải thích lựa chọn thiết kế và tóm tắt bản dịch sẽ xuất hiện ngay trong bảng **AI Output Preview**.
 
+### Router & Tài khoản (Gói miễn phí & Proxy Pool)
+- Mở **`AI Studio → Router & Tài khoản`** để thêm nhanh nhiều tài khoản gói miễn phí hoặc cục bộ (`Gemini`, `Groq`, `OpenRouter`, `Cerebras`, `GitHub Models`, `Mistral`, `Ollama`).
+- Gom tài khoản vào **Combo Model** ảo (mặc định: `shipapp-free-auto`) theo chiến lược `free_first_round_robin`, `round_robin`, `priority_failover` hoặc `least_used` để khi gặp lỗi `429`/hết quota sẽ tự động chuyển model ngay trong cùng một request.
+- Gán proxy HTTP/HTTPS riêng cho từng tài khoản hoặc dùng **Proxy Pool** xoay vòng; proxy lỗi tự động vào cooldown 120s. Nhấn **Kiểm tra Proxy** (hoặc chạy `shipapp ai proxy-test`) để kiểm tra kết nối an toàn (ẩn mật khẩu).
+
+### Hạn mức / Quota (Giới hạn, Ngân sách & Xuất CSV)
+- Mở **`AI Studio → Hạn mức (Quota)`** để theo dõi và giới hạn **RPM**, **RPD**, req/tháng, **TPM**, **TPD**, token/tháng, ngân sách USD và giá **`$/Img`** cho từng tài khoản (lưu cục bộ tại `ai_quota_usage.json`, quyền `0600`).
+- Bật/tắt chế độ **Chặn & tự chuyển khi hết quota**, xem bộ đếm reset UTC và header rate-limit từ provider, reset theo ngày/tháng/cooldown, hoặc nhấn **Xuất CSV** (hoặc `shipapp ai quota-export --out ./quotas.csv`).
+
+### Local API Gateway (OpenAI + Anthropic & Nhật ký trực tiếp)
+- Mở **`AI Studio → Local API`** để khởi chạy server cục bộ trên `127.0.0.1` hoặc `0.0.0.0` (LAN) kèm CORS và xác thực Bearer / `x-api-key`. Khi đã bật, ShipApp sẽ tự khởi động lại gateway ở lần mở ứng dụng tiếp theo.
+- Kết nối ứng dụng ngoài qua chuẩn **OpenAI** (`POST /v1/chat/completions`, SSE, `GET /v1/models/<id>`, `POST /v1/images/generations`) hoặc **Anthropic Messages** (`POST /v1/messages`, JSON/SSE, dùng được cho Claude Code qua `ANTHROPIC_BASE_URL`).
+- Dùng các nút **Copy** nhanh URL nội bộ, URL LAN và lệnh `curl` mẫu, đồng thời theo dõi/xóa lịch sử request tại mục **Nhật ký Request & Failover** (`GET /v1/router/logs`, `POST /v1/router/logs/clear`).
+
 ---
 
 ## 10. Headless CLI & tự động hóa CI/CD
@@ -301,7 +315,7 @@ Các thư mục Fastlane được tạo tự động khi dùng `--layout both` (
 
 ## 11. Tự động xuất bản với máy chủ MCP (`shipapp-mcp`)
 
-ShipApp đi kèm máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **45 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
+ShipApp đi kèm máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **48 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
 
 ### Kiểm tra nhanh
 ```bash
@@ -324,4 +338,4 @@ shipapp-mcp
 ### Tài liệu liên quan
 - **[README](../i18n/README.vi.md)** — Tổng quan dự án, bảng thông số cửa hàng năm 2026 và huy hiệu CI/CD.
 - **[Tài liệu tích hợp AI](../AI.md)** — Cả 5 nhà cung cấp AI, biến môi trường, `ai_config.json` (`0600`) và các cờ CLI.
-- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 45 công cụ.
+- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 48 công cụ.

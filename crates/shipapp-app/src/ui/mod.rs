@@ -240,6 +240,7 @@ pub struct ShipAppView {
     pub ai_acct_monthly_budget_input: Entity<InputState>,
     pub ai_acct_price_in_input: Entity<InputState>,
     pub ai_acct_price_out_input: Entity<InputState>,
+    pub ai_acct_price_img_input: Entity<InputState>,
     pub ai_acct_warn_pct_input: Entity<InputState>,
     pub ai_acct_cooldown_input: Entity<InputState>,
     pub ai_acct_priority_input: Entity<InputState>,
@@ -420,6 +421,7 @@ impl ShipAppView {
         let ai_acct_monthly_budget_input = mk_input(window, cx, "0.0");
         let ai_acct_price_in_input = mk_input(window, cx, "0.0");
         let ai_acct_price_out_input = mk_input(window, cx, "0.0");
+        let ai_acct_price_img_input = mk_input(window, cx, "0.0");
         let ai_acct_warn_pct_input = mk_input(window, cx, "80");
         let ai_acct_cooldown_input = mk_input(window, cx, "60");
         let ai_acct_priority_input = mk_input(window, cx, "10");
@@ -1071,6 +1073,7 @@ impl ShipAppView {
             ai_acct_monthly_budget_input,
             ai_acct_price_in_input,
             ai_acct_price_out_input,
+            ai_acct_price_img_input,
             ai_acct_warn_pct_input,
             ai_acct_cooldown_input,
             ai_acct_priority_input,
@@ -1109,6 +1112,16 @@ impl ShipAppView {
         view.sync_ai_inputs(window, cx);
         view.sync_ai_router_inputs(window, cx);
         shipapp_ai::global_router().update_config(view.ai_config.clone());
+        if view.ai_config.gateway.enabled {
+            match shipapp_ai::start_gateway_background(view.ai_config.clone()) {
+                Ok(handle) => {
+                    view.ai_gateway_handle = Some(handle);
+                }
+                Err(err) => {
+                    view.ai_gateway_error = Some(err.to_string());
+                }
+            }
+        }
         view.schedule_render_all(cx);
         window.focus(&view.focus_handle, cx);
         view

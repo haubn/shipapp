@@ -10,7 +10,8 @@ use std::sync::OnceLock;
 
 pub use client::{
     AiClient, ChatMessage, ChatOptions, GeneratedImage, ImageAspect, ProviderRateLimitHeaders,
-    TokenUsage, UpstreamError, extract_json_payload, parse_rate_limit_headers,
+    ProxyCheckResult, TokenUsage, UpstreamError, extract_json_payload, parse_rate_limit_headers,
+    test_proxy_connectivity,
 };
 pub use config::{
     AccountQuota, AccountTier, AiAccount, AiConfig, AiProviderKind, ComboModel, ComboTarget,
@@ -30,7 +31,8 @@ pub use quota::{
 };
 pub use router::{
     AccountHealthSnapshot, AiRouter, FailureKind, RoutedChatResult, RoutedImageResult,
-    RouterStatusSnapshot, SharedRouterMetrics, classify_error, global_router, global_router_state,
+    RouterRequestLogEntry, RouterStatusSnapshot, SharedRouterMetrics, classify_error,
+    global_router, global_router_state,
 };
 pub use workflows::{
     AsoCopyRequest, AsoCopyResult, BannerCopyDraft, DesignSuggestRequest, DesignSuggestion,

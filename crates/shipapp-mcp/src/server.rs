@@ -581,7 +581,7 @@ impl McpServer {
                 }),
                 annotations: ToolAnnotations::write(false, false, true),
             },
-            // === AI Assistant (9) ===
+            // === AI Assistant (12) ===
             ToolDefinition {
                 name: "ai_config_status",
                 description: "Inspect configured AI provider, model, base URL, and image generation readiness (never exposes API keys).",
@@ -760,6 +760,41 @@ impl McpServer {
                     }
                 }),
                 annotations: ToolAnnotations::write(false, false, true),
+            },
+            ToolDefinition {
+                name: "ai_router_status",
+                description: "Inspect multi-account AI router health, combo models, active account/proxy cooldowns, and proxy pool count (never exposes API keys or proxy passwords).",
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+                annotations: ToolAnnotations::read_only(false),
+            },
+            ToolDefinition {
+                name: "ai_quota_status",
+                description: "Inspect live and persisted per-API AI quota usage (RPM/RPD/monthly requests, TPM/TPD/monthly tokens, USD budgets, alert levels, UTC reset timers, and upstream rate-limit headers).",
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "account_id": { "type": "string", "description": "Optional account ID to inspect only one account" }
+                    },
+                    "additionalProperties": false
+                }),
+                annotations: ToolAnnotations::read_only(false),
+            },
+            ToolDefinition {
+                name: "ai_quota_reset",
+                description: "Reset persisted AI quota counters (daily, monthly, all, or cooldowns) for one or all configured AI accounts.",
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "account_id": { "type": "string", "description": "Optional account ID (omit to reset all accounts)" },
+                        "scope": { "type": "string", "enum": ["daily", "monthly", "all", "cooldowns"], "default": "daily" }
+                    },
+                    "additionalProperties": false
+                }),
+                annotations: ToolAnnotations::write(false, true, false),
             },
         ]
     }
@@ -1327,6 +1362,52 @@ impl McpServer {
 
             // AI Assistant
             "ai_config_status" => Ok(self.ai.config().status_json()),
+            "ai_router_status" => {
+                let router = shipapp_ai::AiRouter::with_shared_metrics(
+                    self.ai.config().clone(),
+                    shipapp_ai::global_router_state().clone(),
+                );
+                Ok(serde_json::to_value(router.status_snapshot())?)
+            }
+            "ai_quota_status" => {
+                let router = shipapp_ai::AiRouter::with_shared_metrics(
+                    self.ai.config().clone(),
+                    shipapp_ai::global_router_state().clone(),
+                );
+                let snap = router.quota_snapshot();
+                if let Some(acc_id) = opt_str("account_id") {
+                    let needle = acc_id.trim().to_ascii_lowercase();
+                    let found = snap
+                        .accounts
+                        .iter()
+                        .find(|a| a.id.eq_ignore_ascii_case(&needle))
+                        .ok_or_else(|| anyhow::anyhow!("No account found with id '{needle}'"))?;
+                    Ok(serde_json::to_value(found)?)
+                } else {
+                    Ok(serde_json::to_value(snap)?)
+                }
+            }
+            "ai_quota_reset" => {
+                let account_id = opt_str("account_id");
+                let scope_raw = opt_str("scope").unwrap_or("daily");
+                let scope = shipapp_ai::QuotaResetScope::from_code(scope_raw).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Invalid scope '{scope_raw}'. Use daily, monthly, all, or cooldowns."
+                    )
+                })?;
+                let router = shipapp_ai::AiRouter::with_shared_metrics(
+                    self.ai.config().clone(),
+                    shipapp_ai::global_router_state().clone(),
+                );
+                router.reset_quota(account_id, scope);
+                let snap = router.quota_snapshot();
+                Ok(json!({
+                    "ok": true,
+                    "scope": scope.code(),
+                    "account_id": account_id,
+                    "quotas": snap,
+                }))
+            }
             "ai_generate_aso_copy" => {
                 let apply = opt_bool("apply_to_project", false);
                 let proj_path = opt_str("project_path").map(Path::new);

@@ -111,7 +111,7 @@ claude mcp add shipapp-stores /path/to/shipapp-mcp \
 
 ---
 
-## 3. Available Tools (45)
+## 3. Available Tools (48)
 
 ### Diagnostics (1)
 
@@ -169,7 +169,7 @@ claude mcp add shipapp-stores /path/to/shipapp-mcp \
 | `shipapp_sync_google_play_assets` | Export (or reuse `export_dir`) and upload localized SEO listings (`include_metadata=true`), screenshots, Feature Graphic & icon to Google Play in one edit (`dry_run=true`, `commit=false` by default). |
 | `shipapp_sync_app_store_assets` | Export (or reuse `export_dir`) and upload localized SEO metadata (`appInfo` name/subtitle + version keywords/promo/description/whatsNew) and iOS/iPadOS screenshots to App Store Connect (`dry_run=true` by default). |
 
-### AI Assistant (9)
+### AI Assistant (12)
 
 Powered by `shipapp-ai` (OpenAI, Google Gemini, Anthropic Claude, Ollama local, and custom OpenAI-compatible endpoints). See **[docs/AI.md](AI.md)** for full provider & environment variable setup.
 
@@ -184,6 +184,9 @@ Powered by `shipapp-ai` (OpenAI, Google Gemini, Anthropic Claude, Ollama local, 
 | `ai_optimize_store_metadata` | Optimize Apple App Store or Google Play listing metadata & keywords within official character limits. |
 | `ai_generate_localized_store_pack` | Generate native SEO titles, subtitles, keywords, descriptions, slide/banner copy & optional per-locale AI backgrounds (`dry_run=true` by default). |
 | `ai_autopublish_to_stores` | End-to-end automated pipeline: AI localized SEO + per-locale images → validate → Fastlane export → sync to Google Play Console & Apple App Store Connect (`dry_run=true`, `commit_google_play=false` by default). |
+| `ai_router_status` | Inspect multi-account router health, active proxy cooldowns, and combo configuration (read-only; secrets masked). |
+| `ai_quota_status` | Inspect per-account RPM/RPD/TPM/TPD, monthly usage, USD budgets, and UTC reset timers (read-only). |
+| `ai_quota_reset` | Reset quota counters (`daily`, `monthly`, `all`, or `cooldowns`) globally or for a single account (defaults to `cooldowns`). |
 
 ---
 
