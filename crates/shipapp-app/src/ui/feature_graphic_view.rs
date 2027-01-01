@@ -11,7 +11,7 @@ use shipapp_core::{BackgroundStyle, BannerLayout, HexColor, TextKey, tr};
 use crate::ui::helpers::{
     accent_violet_soft, accent_violet_text, action_chip, badge_tag, canvas_well_bg,
     color_picker_row, drop_zone_card, field_label, hud_bg, icon_btn, section_card, section_header,
-    seg_item, visual_banner_layout_card,
+    seg_item, ui_icon, visual_banner_layout_card,
 };
 use crate::ui::{FgInspectorTab, ShipAppView};
 
@@ -244,6 +244,90 @@ pub fn render_feature_graphic_view(
                             tr(lang, TextKey::SectionBackgroundColors),
                             cx,
                         ))
+                        .when(
+                            fg.localized_background_images
+                                .get(&view.project.active_locale)
+                                .is_some_and(|s| !s.trim().is_empty())
+                                || fg.background_image_path.is_some(),
+                            |card| {
+                                let is_loc_bg = fg
+                                    .localized_background_images
+                                    .get(&view.project.active_locale)
+                                    .is_some_and(|s| !s.trim().is_empty());
+                                let active_loc = view.project.active_locale.clone();
+                                card.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgba(0x7c3aed66))
+                                        .bg(rgba(0x7c3aed1a))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(ui_icon(
+                                                    "icons/sparkles.svg",
+                                                    12.0,
+                                                    rgb(0xc4b5fd).into(),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(rgb(0xc4b5fd))
+                                                        .child(if is_loc_bg {
+                                                            format!(
+                                                                "{} ({active_loc})",
+                                                                lang.pick(
+                                                                    "Đã bật nền AI",
+                                                                    "AI Background Active"
+                                                                )
+                                                            )
+                                                        } else {
+                                                            lang.pick(
+                                                                "Đã bật nền AI",
+                                                                "AI Background Active",
+                                                            )
+                                                            .to_string()
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("clear-fg-ai-bg")
+                                                .cursor_pointer()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(0xfca5a5))
+                                                .child(lang.pick("Xóa", "Clear"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.record_undo();
+                                                    let loc = this.project.active_locale.clone();
+                                                    if this
+                                                        .project
+                                                        .feature_graphic
+                                                        .localized_background_images
+                                                        .remove(&loc)
+                                                        .is_none()
+                                                    {
+                                                        this.project
+                                                            .feature_graphic
+                                                            .background_image_path = None;
+                                                    }
+                                                    if let Ok(mut eng) = this.engine.lock() {
+                                                        eng.clear_image_cache();
+                                                    }
+                                                    this.mark_dirty(cx);
+                                                    this.schedule_render_all(cx);
+                                                })),
+                                        ),
+                                )
+                            },
+                        )
                         .child(
                             div()
                                 .flex()

@@ -10,8 +10,8 @@ use crate::model::{
     DesignOverlay, OverlayContent, ShapeKind, ShipProject, SlideConfig, SlideLayout,
 };
 use crate::render::canvas::{
-    blit_image_contain, circle_path, draw_radial_orb, draw_soft_shadow, fill_rounded_rect,
-    load_source_image, paint_background, paint_decoration, stroke_rounded_rect,
+    blit_image_contain, blit_image_cover, circle_path, draw_radial_orb, draw_soft_shadow,
+    fill_rounded_rect, load_source_image, paint_background, paint_decoration, stroke_rounded_rect,
 };
 use crate::render::device::{DeviceRenderParams, draw_device_mockup, resolve_frame_style};
 use crate::render::text::{
@@ -42,6 +42,23 @@ impl RenderEngine {
 
         let w = canvas_w as f32;
         let h = canvas_h as f32;
+        if let Some(resolved) =
+            project.resolve_slide_background_image(slide_idx, locale, project_dir)
+            && let Ok(bg_img) =
+                load_source_image(&mut self.image_cache, &resolved, canvas_w.max(canvas_h))
+        {
+            blit_image_cover(
+                &mut pixmap,
+                &bg_img,
+                0.0,
+                0.0,
+                w,
+                h,
+                0.0,
+                Transform::identity(),
+                fast_preview,
+            );
+        }
         let is_landscape = target.is_landscape();
         let is_tablet = target.kind() == DeviceKind::Tablet;
         let dark_bg = !slide.background.is_light_surface();

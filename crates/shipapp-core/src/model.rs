@@ -405,6 +405,10 @@ pub struct SlideConfig {
     #[serde(default)]
     pub texts: BTreeMap<String, LocalizedSlideText>,
     pub background: BackgroundStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localized_background_images: BTreeMap<String, String>,
     #[serde(default)]
     pub decoration: DecorationStyle,
     #[serde(default)]
@@ -499,6 +503,10 @@ pub struct FeatureGraphicConfig {
     #[serde(default)]
     pub texts: BTreeMap<String, LocalizedBannerText>,
     pub background: BackgroundStyle,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_image_path: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub localized_background_images: BTreeMap<String, String>,
     #[serde(default)]
     pub layout: BannerLayout,
     #[serde(default)]
@@ -626,6 +634,51 @@ pub struct LocaleEntry {
     pub name: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalizedStoreListing {
+    #[serde(default)]
+    pub app_store_name: String,
+    #[serde(default)]
+    pub app_store_subtitle: String,
+    #[serde(default)]
+    pub app_store_keywords: String,
+    #[serde(default)]
+    pub app_store_promotional_text: String,
+    #[serde(default)]
+    pub app_store_description: String,
+    #[serde(default)]
+    pub app_store_whats_new: String,
+    #[serde(default)]
+    pub play_title: String,
+    #[serde(default)]
+    pub play_short_description: String,
+    #[serde(default)]
+    pub play_full_description: String,
+}
+
+impl LocalizedStoreListing {
+    pub fn has_google_play(&self) -> bool {
+        !self.play_title.trim().is_empty()
+            || !self.play_short_description.trim().is_empty()
+            || !self.play_full_description.trim().is_empty()
+    }
+
+    pub fn has_app_store_info(&self) -> bool {
+        !self.app_store_name.trim().is_empty() || !self.app_store_subtitle.trim().is_empty()
+    }
+
+    pub fn has_app_store_version(&self) -> bool {
+        !self.app_store_keywords.trim().is_empty()
+            || !self.app_store_promotional_text.trim().is_empty()
+            || !self.app_store_description.trim().is_empty()
+            || !self.app_store_whats_new.trim().is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.has_google_play() && !self.has_app_store_info() && !self.has_app_store_version()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShipProject {
     #[serde(default = "default_schema_version")]
@@ -643,6 +696,8 @@ pub struct ShipProject {
     pub slides: Vec<SlideConfig>,
     #[serde(default)]
     pub custom_templates: Vec<crate::templates::DesignTemplate>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store_listings: BTreeMap<String, LocalizedStoreListing>,
     pub feature_graphic: FeatureGraphicConfig,
     pub icon: AppIconConfig,
     pub export: ExportConfig,
@@ -652,7 +707,7 @@ fn default_schema_version() -> u32 {
     CURRENT_SCHEMA_VERSION
 }
 fn default_locale() -> String {
-    "vi".to_string()
+    "en-US".to_string()
 }
 
 impl ShipProject {
@@ -766,6 +821,8 @@ impl ShipProject {
             localized_screenshots: BTreeMap::new(),
             texts,
             background: bg,
+            background_image_path: None,
+            localized_background_images: BTreeMap::new(),
             decoration: DecorationStyle::None,
             layout,
             device_frame: DeviceFrameStyle::Auto,
@@ -787,15 +844,15 @@ impl ShipProject {
             schema_version: CURRENT_SCHEMA_VERSION,
             app_name: "ShipApp".into(),
             bundle_id: "vn.haubn.shipapp".into(),
-            active_locale: "vi".into(),
+            active_locale: "en-US".into(),
             locales: vec![
-                LocaleEntry {
-                    code: "vi".into(),
-                    name: "Tiếng Việt".into(),
-                },
                 LocaleEntry {
                     code: "en-US".into(),
                     name: "English (US)".into(),
+                },
+                LocaleEntry {
+                    code: "vi".into(),
+                    name: "Tiếng Việt".into(),
                 },
             ],
             enabled_targets: vec![
@@ -804,6 +861,7 @@ impl ShipProject {
                 DeviceTarget::PlayPhonePortrait,
             ],
             custom_templates: Vec::new(),
+            store_listings: BTreeMap::new(),
             slides: vec![
                 make_slide(
                     "slide_01",
@@ -875,6 +933,8 @@ impl ShipProject {
                     show_grid: true,
                 },
                 layout: BannerLayout::IconLeftPhoneRight,
+                background_image_path: None,
+                localized_background_images: BTreeMap::new(),
                 preview_screenshot_path: None,
                 show_icon: true,
                 show_phone_preview: true,
@@ -905,6 +965,37 @@ impl ShipProject {
                 google_play_frameless_override: false,
             },
         }
+    }
+
+    pub fn demo_project_for_locale(locale: &str) -> Self {
+        let trimmed = locale.trim();
+        let (code, name) = if let Some(spec) = crate::specs::find_store_locale(trimmed) {
+            (spec.code.to_string(), spec.native_name.to_string())
+        } else {
+            (trimmed.to_string(), trimmed.to_string())
+        };
+        let mut proj = Self::demo_project();
+        if code.is_empty() || code == "en-US" {
+            return proj;
+        }
+        if code == "vi" {
+            if let Some(pos) = proj.locales.iter().position(|l| l.code == "vi") {
+                let entry = proj.locales.remove(pos);
+                proj.locales.insert(0, entry);
+            }
+            proj.active_locale = "vi".into();
+            return proj;
+        }
+        proj.locales.retain(|l| l.code != "vi");
+        if !proj.locales.iter().any(|l| l.code == code) {
+            proj.locales.insert(0, LocaleEntry {
+                code: code.clone(),
+                name,
+            });
+        }
+        proj.active_locale = code.clone();
+        proj.fill_starter_copy_for_locale(&code);
+        proj
     }
 
     pub fn app_slug(&self) -> String {
@@ -974,6 +1065,55 @@ impl ShipProject {
         Some(resolve_asset_path(raw, project_dir))
     }
 
+    pub fn store_listing_for_locale(&self, locale: &str) -> Option<&LocalizedStoreListing> {
+        if let Some(exact) = self.store_listings.get(locale) {
+            return Some(exact);
+        }
+        self.store_listings
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(locale))
+            .map(|(_, v)| v)
+    }
+
+    pub fn resolve_slide_background_image(
+        &self,
+        slide_idx: usize,
+        locale: &str,
+        project_dir: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let slide = self.slides.get(slide_idx)?;
+        let raw = slide
+            .localized_background_images
+            .get(locale)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                slide
+                    .background_image_path
+                    .as_ref()
+                    .filter(|s| !s.trim().is_empty())
+            })?;
+        Some(resolve_asset_path(raw, project_dir))
+    }
+
+    pub fn resolve_feature_background_image(
+        &self,
+        locale: &str,
+        project_dir: Option<&Path>,
+    ) -> Option<PathBuf> {
+        let raw = self
+            .feature_graphic
+            .localized_background_images
+            .get(locale)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                self.feature_graphic
+                    .background_image_path
+                    .as_ref()
+                    .filter(|s| !s.trim().is_empty())
+            })?;
+        Some(resolve_asset_path(raw, project_dir))
+    }
+
     pub fn ensure_locale(&mut self, code: &str, name: &str) {
         let code = code.trim();
         if code.is_empty() {
@@ -1039,6 +1179,13 @@ impl ShipProject {
         if self.locales.len() == before {
             return false;
         }
+        self.store_listings.remove(code);
+        for slide in &mut self.slides {
+            slide.localized_background_images.remove(code);
+        }
+        self.feature_graphic
+            .localized_background_images
+            .remove(code);
         if self.active_locale == code
             && let Some(first) = self.locales.first() {
                 self.active_locale = first.code.clone();
@@ -1081,6 +1228,8 @@ impl ShipProject {
             localized_screenshots: BTreeMap::new(),
             texts,
             background: base_style,
+            background_image_path: None,
+            localized_background_images: BTreeMap::new(),
             decoration: DecorationStyle::None,
             layout: SlideLayout::TextTop,
             device_frame: DeviceFrameStyle::Auto,
@@ -1158,7 +1307,7 @@ impl ShipProject {
 }
 
 /// Generates natural, App Store / Google Play ready starter slide copy
-/// for all 25 popular locales, rotating messaging by slide index.
+/// for all 32 popular locales, rotating messaging by slide index.
 pub fn starter_slide_text(locale: &str, slide_index: usize) -> LocalizedSlideText {
     let lower = locale.trim().to_ascii_lowercase().replace('_', "-");
     let variant = slide_index % 4;
@@ -1295,6 +1444,36 @@ pub fn starter_slide_text(locale: &str, slide_index: usize) -> LocalizedSlideTex
             2 => ("SÄKERHET", "Din data är alltid\ntryggt skyddad", "Kryptering och automatisk molnbackup ingår."),
             _ => ("SNABBARE FLÖDE", "Nå dina mål\npå halva tiden", "Automatisera vardagsuppgifter med ett tryck."),
         },
+        l if l.starts_with("he") || l.starts_with("iw") => match variant {
+            0 => ("חדש ב-2026", "תכננו את היום\nבבהירות מלאה", "ניהול משימות, מעקב התקדמות ושיתוף פעולה מיידי."),
+            1 => ("סנכרון חי", "תובנות חכמות\nבמבט אחד", "גרפים ברורים ותזכורות מותאמות לפוקוס מרבי."),
+            2 => ("פרטיות מלאה", "הנתונים שלכם\nמוגנים תמיד", "הצפנה מתקדמת וגיבוי אוטומטי בענן."),
+            _ => ("מהיר יותר", "השיגו כל יעד\nבחצי מהזמן", "אוטומציה של פעולות יומיומיות בלחיצה אחת."),
+        },
+        l if l.starts_with("el") => match variant {
+            0 => ("ΝΕΟ ΤΟ 2026", "Οργανώστε τη μέρα\nμε απόλυτη σαφήνεια", "Σχεδιάστε εργασίες και συνεργαστείτε από παντού."),
+            1 => ("ΑΜΕΣΟΣ ΣΥΓΧΡ.", "Έξυπνες αναλύσεις\nμε μία ματιά", "Καθαρά γραφήματα και έξυπνες υπενθυμίσεις."),
+            2 => ("ΑΣΦΑΛΕΙΑ", "Τα δεδομένα σας\nπάντα προστατευμένα", "Κρυπτογράφηση και αυτόματο backup στο cloud."),
+            _ => ("ΤΑΧΥΤΗΤΑ", "Πετύχετε στόχους\nστον μισό χρόνο", "Αυτοματοποιήστε την καθημερινότητα με ένα άγγιγμα."),
+        },
+        l if l.starts_with("cs") => match variant {
+            0 => ("NOVINKA 2026", "Plánujte svůj den\ns naprostým přehledem", "Organizujte úkoly, sledujte pokrok a spolupracujte."),
+            1 => ("ŽIVÁ SYNCHR.", "Chytré přehledy\nna první pohled", "Přehledné grafy a inteligentní připomínky."),
+            2 => ("SOUKROMÍ", "Vaše data jsou\nvždy v bezpečí", "Šifrování a automatické zálohování do cloudu."),
+            _ => ("RYCHLEJI", "Splňte své cíle\nza polovinu času", "Automatizujte opakované kroky jedním klepnutím."),
+        },
+        l if l.starts_with("ro") => match variant {
+            0 => ("NOU ÎN 2026", "Planifică-ți ziua\ncu claritate totală", "Organizează sarcini și colaborează de oriunde."),
+            1 => ("SINCRO LIVE", "Date inteligente\ndintr-o privire", "Grafice clare și mementouri inteligente zilnic."),
+            2 => ("SIGURANȚĂ", "Datele tale sunt\nmereu protejate", "Criptare avansată și backup automat în cloud."),
+            _ => ("MAI RAPID", "Atinge obiectivele\nîn jumătate de timp", "Automatizează rutina printr-o singură atingere."),
+        },
+        l if l.starts_with("da") => match variant {
+            0 => ("NYT I 2026", "Planlæg din dag\nmed fuldt overblik", "Styr opgaver, følg fremskridt og arbejd sammen."),
+            1 => ("LIVE SYNC", "Smarte indsigter\nmed ét blik", "Klare grafer og intelligente påmindelser."),
+            2 => ("SIKKERHED", "Dine data er altid\ntrygt beskyttet", "Kryptering og automatisk cloud-backup indbygget."),
+            _ => ("HURTIGERE", "Nå dine mål\npå den halve tid", "Automatiser hverdagsopgaver med ét tryk."),
+        },
         _ => match variant {
             0 => ("NEW IN 2026", "Plan your day\nwith total clarity", "Organize tasks, track progress, and ship faster anywhere."),
             1 => ("REAL-TIME SYNC", "Smart insights\nat a single glance", "Visual charts and intelligent reminders built for focus."),
@@ -1339,11 +1518,56 @@ pub fn starter_banner_text(locale: &str, app_name: &str) -> LocalizedBannerText 
         l if l.starts_with("pl") => ("PRODUKTYWNOŚĆ", format!("{title}\nWszystkie cele pod ręką"), "Prosto • Szybko • Synchronizacja w chmurze"),
         l if l.starts_with("uk") => ("ПРОДУКТИВНІСТЬ", format!("{title}\nУсі цілі під контролем"), "Просто • Швидко • Хмарна синхронізація"),
         l if l.starts_with("sv") => ("PRODUKTIVITET", format!("{title}\nAlla mål nära till hands"), "Enkel • Snabb • Synkad överallt"),
+        l if l.starts_with("he") || l.starts_with("iw") => ("פרודוקטיביות 2026", format!("{title}\nכל היעדים במקום אחד"), "פשוט • מהיר • מסונכרן בכל מכשיר"),
+        l if l.starts_with("el") => ("ΠΑΡΑΓΩΓΙΚΟΤΗΤΑ 2026", format!("{title}\nΚάθε στόχος υπό έλεγχο"), "Απλό • Γρήγορο • Συγχρονισμένο παντού"),
+        l if l.starts_with("cs") => ("PRODUKTIVITA 2026", format!("{title}\nVšechny cíle pod kontrolou"), "Jednoduché • Rychlé • Všude synchronní"),
+        l if l.starts_with("ro") => ("PRODUCTIVITATE 2026", format!("{title}\nToate obiectivele la îndemână"), "Simplu • Rapid • Sincronizat peste tot"),
+        l if l.starts_with("da") => ("PRODUKTIVITET 2026", format!("{title}\nAlle mål samlet ét sted"), "Enkel • Hurtig • Synkroniseret overalt"),
         _ => ("PRODUCTIVITY 2026", format!("{title}\nEvery goal in one workspace"), "Simple • Fast • Synced across devices"),
     };
     LocalizedBannerText {
         badge: badge.to_string(),
         headline,
         tagline: tagline.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn demo_project_for_locale_populates_expected_copy() {
+        let ja = ShipProject::demo_project_for_locale("ja");
+        assert_eq!(ja.active_locale, "ja");
+        assert_eq!(ja.locales[0].code, "ja");
+        assert!(ja.locales.iter().any(|l| l.code == "en-US"));
+        assert!(!ja.locales.iter().any(|l| l.code == "vi"));
+        for slide in &ja.slides {
+            let txt = slide.texts.get("ja").expect("missing ja slide text");
+            assert!(!txt.badge.trim().is_empty());
+            assert!(!txt.headline.trim().is_empty());
+            assert!(!txt.subtitle.trim().is_empty());
+        }
+        let fg = ja
+            .feature_graphic
+            .texts
+            .get("ja")
+            .expect("missing ja feature graphic text");
+        assert!(!fg.headline.trim().is_empty());
+        assert!(!fg.tagline.trim().is_empty());
+
+        let en = ShipProject::demo_project_for_locale("en");
+        assert_eq!(en.active_locale, "en-US");
+        assert_eq!(en.locales[0].code, "en-US");
+
+        let en_us = ShipProject::demo_project_for_locale("en-US");
+        assert_eq!(en_us.active_locale, "en-US");
+        assert_eq!(en_us.locales[0].code, "en-US");
+
+        let vi = ShipProject::demo_project_for_locale("vi");
+        assert_eq!(vi.active_locale, "vi");
+        assert_eq!(vi.locales[0].code, "vi");
+        assert_eq!(vi.locales[1].code, "en-US");
     }
 }

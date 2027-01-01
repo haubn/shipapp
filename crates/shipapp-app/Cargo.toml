@@ -14,5 +14,7 @@ clap.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 serde_json.workspace = true
+shipapp-ai = { path = "../shipapp-ai" }
 shipapp-core = { path = "../shipapp-core" }
+shipapp-mcp = { path = "../shipapp-mcp" }
 smallvec.workspace = true

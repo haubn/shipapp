@@ -1,0 +1,29 @@
+[package]
+name = "shipapp-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "shipapp_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "shipapp-mcp"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+hex.workspace = true
+md-5.workspace = true
+p256.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shipapp-ai = { path = "../shipapp-ai" }
+shipapp-core = { path = "../shipapp-core" }
+tokio.workspace = true
+url.workspace = true

@@ -64,6 +64,33 @@ pub fn estimate_export_count(project: &ShipProject) -> usize {
     if project.export.include_android_mipmap {
         total += ANDROID_MIPMAP_DENSITIES.len() * 3;
     }
+    if !project.store_listings.is_empty() {
+        for listing in project.store_listings.values() {
+            if listing.is_empty() {
+                continue;
+            }
+            if matches!(project.export.layout, ExportLayout::Standard | ExportLayout::Both) {
+                total += 1;
+            }
+            if matches!(project.export.layout, ExportLayout::Fastlane | ExportLayout::Both) {
+                for field in [
+                    &listing.play_title,
+                    &listing.play_short_description,
+                    &listing.play_full_description,
+                    &listing.app_store_name,
+                    &listing.app_store_subtitle,
+                    &listing.app_store_keywords,
+                    &listing.app_store_promotional_text,
+                    &listing.app_store_description,
+                    &listing.app_store_whats_new,
+                ] {
+                    if !field.trim().is_empty() {
+                        total += 1;
+                    }
+                }
+            }
+        }
+    }
     total + 1 // validation_report.json
 }
 
@@ -447,6 +474,77 @@ pub fn export_project(
                 &mut files_written,
                 &mut total_bytes,
             );
+        }
+    }
+
+    // 7. Localized SEO Store Listing Metadata (Standard JSON + Fastlane text files)
+    if !project.store_listings.is_empty() {
+        for (loc, listing) in &project.store_listings {
+            if listing.is_empty() {
+                continue;
+            }
+            if write_std {
+                let meta_dir = out_dir.join("metadata").join(loc);
+                fs::create_dir_all(&meta_dir)?;
+                let meta_path = meta_dir.join("store_listing.json");
+                fs::write(&meta_path, serde_json::to_string_pretty(listing)?)?;
+                tick(
+                    format!("metadata/{loc}/store_listing.json"),
+                    &meta_path,
+                    &mut files_written,
+                    &mut total_bytes,
+                );
+            }
+            if write_fastlane {
+                let play_loc = play_fastlane_locale(loc);
+                let play_dir = out_dir
+                    .join("fastlane")
+                    .join("metadata")
+                    .join("android")
+                    .join(play_loc);
+                let play_fields = [
+                    ("title.txt", &listing.play_title),
+                    ("short_description.txt", &listing.play_short_description),
+                    ("full_description.txt", &listing.play_full_description),
+                ];
+                for (fname, val) in play_fields {
+                    if !val.trim().is_empty() {
+                        fs::create_dir_all(&play_dir)?;
+                        let fpath = play_dir.join(fname);
+                        fs::write(&fpath, val)?;
+                        tick(
+                            format!("fastlane android/{play_loc}/{fname}"),
+                            &fpath,
+                            &mut files_written,
+                            &mut total_bytes,
+                        );
+                    }
+                }
+
+                let apple_loc = apple_fastlane_locale(loc);
+                let apple_dir = out_dir.join("fastlane").join("metadata").join(apple_loc);
+                let apple_fields = [
+                    ("name.txt", &listing.app_store_name),
+                    ("subtitle.txt", &listing.app_store_subtitle),
+                    ("keywords.txt", &listing.app_store_keywords),
+                    ("promotional_text.txt", &listing.app_store_promotional_text),
+                    ("description.txt", &listing.app_store_description),
+                    ("release_notes.txt", &listing.app_store_whats_new),
+                ];
+                for (fname, val) in apple_fields {
+                    if !val.trim().is_empty() {
+                        fs::create_dir_all(&apple_dir)?;
+                        let fpath = apple_dir.join(fname);
+                        fs::write(&fpath, val)?;
+                        tick(
+                            format!("fastlane ios/{apple_loc}/{fname}"),
+                            &fpath,
+                            &mut files_written,
+                            &mut total_bytes,
+                        );
+                    }
+                }
+            }
         }
     }
 

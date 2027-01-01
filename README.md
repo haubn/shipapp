@@ -1,101 +1,110 @@
-# ShipApp — Studio tạo bộ ảnh App Store & Google Play trên GPUI
+# ShipApp — App Store & Google Play Studio on GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
 
-**ShipApp** là ứng dụng desktop đa nền tảng (macOS / Linux / Windows) viết bằng Rust trên nền **GPUI 0.3 / GPUI Kit 1.2**, giúp nhà phát triển tạo trọn bộ ảnh chuẩn bị upload lên **Apple App Store Connect** và **Google Play Console** (cập nhật chuẩn kích thước 2026).
+**English** · [简体中文](docs/i18n/README.zh-Hans.md) · [繁體中文](docs/i18n/README.zh-Hant.md) · [日本語](docs/i18n/README.ja.md) · [한국어](docs/i18n/README.ko.md) · [Español](docs/i18n/README.es.md) · [Português](docs/i18n/README.pt.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md) · [Italiano](docs/i18n/README.it.md) · [Русский](docs/i18n/README.ru.md) · [العربية](docs/i18n/README.ar.md) · [हिन्दी](docs/i18n/README.hi.md) · [Tiếng Việt](docs/i18n/README.vi.md) · [Bahasa Indonesia](docs/i18n/README.id.md) · [ภาษาไทย](docs/i18n/README.th.md) · [Türkçe](docs/i18n/README.tr.md) · [Nederlands](docs/i18n/README.nl.md) · [Polski](docs/i18n/README.pl.md) · [Bahasa Melayu](docs/i18n/README.ms.md)
 
-> **English summary:** ShipApp is a cross-platform Rust desktop studio built with **GPUI / GPUI Kit** (plus a headless CLI) that generates complete App Store & Google Play store asset packs: **100 built-in templates** across 10 categories + **custom reusable templates** with a full **drag-and-drop canvas**, Google Play Feature Graphic (`1024×500`), iOS/Android App Icon packs (`AppIcon.appiconset` + `res/mipmap-*`), a **12-language Studio UI**, **25 popular App Store & Google Play locales** (with one-click regional packs, starter copy, Fastlane mapping, and multi-script/RTL rendering), `.shipapp.json` projects, automated compliance validation, Fastlane (`deliver`/`supply`) folder structures, and `.zip` archives.
+📖 **[User Guide — Illustrated Step-by-Step Documentation](docs/USER_GUIDE.md)**
+
+**ShipApp** is a cross-platform Rust desktop studio built with **GPUI 0.3 / GPUI Kit 1.2** (plus a headless CLI and **MCP server**) that generates, validates, and publishes complete asset packs for **Apple App Store Connect** and **Google Play Console** (2026 dimensions).
 
 <p align="center">
-  <img src="docs/images/studio-screenshots.png" alt="ShipApp — Screenshot Studio trên GPUI" width="100%" />
+  <img src="docs/images/en/studio-screenshots.png" alt="ShipApp — Screenshot Studio on GPUI" width="100%" />
 </p>
 
-## Giao diện Studio
+## Studio Interface
 
-| Thư viện 100+ Mẫu & Mẫu tự thiết kế (Kéo thả) | Storefront Preview (App Store / Google Play) |
+| 100+ Template Gallery & Custom Designs (Drag & Drop) | Storefront Preview (App Store / Google Play) |
 | :---: | :---: |
-| ![100+ Template Gallery](docs/images/studio-templates.png) | ![Storefront Preview](docs/images/studio-storefront.png) |
+| ![100+ Template Gallery](docs/images/en/studio-templates.png) | ![Storefront Preview](docs/images/en/studio-storefront.png) |
 
-| Feature Graphic Studio (`1024 × 500`) | App Icon Pack & Mockup thực tế |
+| Feature Graphic Studio (`1024 × 500`) | App Icon Pack & Real Mockups |
 | :---: | :---: |
-| ![Feature Graphic Studio](docs/images/studio-feature-graphic.png) | ![App Icon Pack](docs/images/studio-icon-pack.png) |
+| ![Feature Graphic Studio](docs/images/en/studio-feature-graphic.png) | ![App Icon Pack](docs/images/en/studio-icon-pack.png) |
 
-### Export, Launch Readiness & Quản lý 25 ngôn ngữ Store
+### Export, Launch Readiness & 32 Store Locales
 <p align="center">
-  <img src="docs/images/studio-export.png" alt="Export, Launch Readiness & 25 Store Locales" width="100%" />
+  <img src="docs/images/en/studio-export.png" alt="Export, Launch Readiness & 32 Store Locales" width="100%" />
 </p>
 
-## Ảnh mẫu xuất trực tiếp từ ShipApp
+## Sample Assets Exported Directly from ShipApp
 
-### Bộ ảnh App Store — iPhone 6.3" (`1206 × 2622 px`)
+### App Store Screenshots — iPhone 6.3" (`1206 × 2622 px`)
 <p align="center">
-  <img src="docs/images/output-screenshots.png" alt="Bộ 4 ảnh App Store iPhone 6.3 xuất trực tiếp từ ShipApp" width="100%" />
+  <img src="docs/images/en/output-screenshots.png" alt="Sample App Store iPhone 6.3 screenshots exported by ShipApp" width="100%" />
 </p>
 
-### Google Play Feature Graphic (`1024 × 500 px`, tự ẩn đường lưới vùng an toàn)
+### Google Play Feature Graphic (`1024 × 500 px`, safe-zone guides auto-hidden)
 <p align="center">
-  <img src="docs/images/output-feature-graphic.png" alt="Google Play Feature Graphic 1024x500 xuất trực tiếp từ ShipApp" width="80%" />
+  <img src="docs/images/en/output-feature-graphic.png" alt="Google Play Feature Graphic 1024x500 exported by ShipApp" width="80%" />
 </p>
 
-## Tính năng chính
+## Key Features
 
-1. **Screenshot Studio, 100+ Mẫu & Kéo thả Canvas**
-   - Quản lý nhiều slide (1–10 slide): thêm, nhân bản, **kéo thả đổi thứ tự slide**, xóa; thanh trái chia tab `Slides | Mẫu (100+)`.
-   - Chế độ xem trung tâm chuyển nhanh `Thiết kế | App Store | Play | 100+ Mẫu` kèm thanh HUD nổi zoom `Fit / +/-` và nút bật/tắt khung kéo thả.
-   - **100 mẫu thiết kế dựng sẵn** chia đều cho **10 nhóm ngành** (`Fintech`, `Social`, `Productivity`, `AI & Tech`, `E-Commerce`, `Health`, `Gaming`, `Education`, `Travel & Food`, `Minimal & Luxury`) với tìm kiếm nhanh, lọc sáng/tối và **8 họa tiết nền** (`None`, `Dots`, `Stripes`, `Rings`, `Orbs`, `Wave`, `Split`, `Glow Grid`).
-   - **Mẫu tự thiết kế (Custom Templates)**: lưu slide đang chỉnh thành mẫu dùng lại hoặc nhân bản mẫu bất kỳ để tùy biến (lưu đồng thời trong `.shipapp.json` và thư viện máy `~/.config/shipapp/custom_templates.json`).
-   - **Kéo thả trực tiếp kiểu Canva**: kéo mẫu thả vào canvas hoặc thẻ Slide; kéo **9 thành phần thiết kế** (`BadgePill`, `MetricCard`, `TextCallout`, `Shape`, `ImageSticker`) từ tab **`Lớp`** thả đúng tọa độ; kéo trực tiếp khối chữ, khung thiết bị và các lớp overlay kèm đường gióng **bắt dính trung tâm (magnetic center-snap)** và phím xóa nhanh.
-   - **8 bố cục** minh họa bằng thẻ schematic trực quan (`Text Top`, `Text Bottom`, `Centered`, `Tilt Left`, `Tilt Right`, `Split Left`, `Split Right`, `Hero Peek`) cùng khung iPhone Dynamic Island, Android punch-hole, iPad/Tablet và chế độ không khung (**Frameless**).
-   - Nền đa dạng: Màu đơn (`Solid`), Gradient tuyến tính tùy góc, và `Mesh Glow`; chọn màu trực tiếp bằng `ColorSelect` và kéo-thả ảnh **PNG / JPG / WebP** vào canvas.
+1. **Screenshot Studio, 100+ Templates & Drag-and-Drop Canvas**
+   - Manage 1–10 slides: add, duplicate, **drag-and-drop reorder**, and delete; left sidebar switches between `Slides | Presets (100+)`.
+   - Center mode bar switches between `Editor | App Store | Play | 100+ Presets` with floating zoom HUD (`Fit / +/-`) and drag-frame toggle.
+   - **100 built-in templates** across **10 categories** (`Fintech`, `Social`, `Productivity`, `AI & Tech`, `E-Commerce`, `Health`, `Gaming`, `Education`, `Travel & Food`, `Minimal & Luxury`) with search, dark/light filters, and **8 background patterns** (`None`, `Dots`, `Stripes`, `Rings`, `Orbs`, `Wave`, `Split`, `Glow Grid`).
+   - **Custom Templates**: save any slide as a reusable template or duplicate any preset (persisted in `.shipapp.json` and `~/.config/shipapp/custom_templates.json`).
+   - **Canva-style Drag & Drop**: drag templates onto the canvas or slide cards; drag **9 overlay elements** (`BadgePill`, `MetricCard`, `TextCallout`, `Shape`, `ImageSticker`) from the **`Layers`** tab directly to exact coordinates; move text blocks, device frames, and overlays with **magnetic center-snap guides** and quick delete.
+   - **8 schematic layouts** (`Text Top`, `Text Bottom`, `Centered`, `Tilt Left`, `Tilt Right`, `Split Left`, `Split Right`, `Hero Peek`) with iPhone Dynamic Island, Android punch-hole, iPad/Tablet, and **Frameless** modes.
+   - Solid, Linear Gradient, and Mesh Glow backgrounds with `ColorSelect` and drag-and-drop **PNG / JPG / WebP** image import.
 2. **Google Play Feature Graphic Studio (`1024 × 500`)**
-   - Bố cục banner 3 kiểu hiển thị bằng thẻ schematic trực quan, đồng bộ màu từ Slide 1, `Textarea` nhiều dòng, `ColorSelect` và kéo-thả ảnh màn hình xem trước trực tiếp vào stage.
-   - Đường lưới vùng an toàn (Safe-Zone Guide) **chỉ hiển thị khi xem trước**, tự động ẩn khi xuất file thật.
+   - 3 visual banner layout cards, one-click color sync from Slide 1, multiline `Textarea`, `ColorSelect`, and direct drag-and-drop screenshot import.
+   - Safe-Zone Guides are **preview-only** and automatically hidden during export.
 3. **App Icon Pack Generator**
-   - Kéo-thả hoặc chọn ảnh nguồn PNG / JPG / WebP / **SVG** (`resvg`).
-   - Xem trước tức thì với 5 mặt nạ (`iOS Squircle`, `App Store Raw`, `Google Play`, `Android Round`, `Adaptive FG`), **mockup iOS Home Screen & Google Play Listing**, cùng dải kiểm tra độ rõ ở kích thước nhỏ.
-   - Tự động xuất:
-     - `icons/app_store/AppStore_1024x1024.png` (PNG **24-bit RGB**, không kênh alpha)
-     - `icons/google_play/PlayStore_512x512.png` (PNG **32-bit RGBA**, `<= 1024 KB`)
-     - `icons/ios/AppIcon.appiconset/` kèm `Contents.json` chuẩn Xcode (18 kích thước)
+   - Drag-and-drop or browse PNG / JPG / WebP / **SVG** (`resvg`) source artwork.
+   - Instant preview across 5 masks (`iOS Squircle`, `App Store Raw`, `Google Play`, `Android Round`, `Adaptive FG`), **iOS Home Screen & Google Play Store mockups**, and small-size legibility strip.
+   - Exports:
+     - `icons/app_store/AppStore_1024x1024.png` (24-bit RGB PNG, no alpha)
+     - `icons/google_play/PlayStore_512x512.png` (32-bit RGBA PNG, `<= 1024 KB`)
+     - `icons/ios/AppIcon.appiconset/` with Xcode `Contents.json` (18 sizes)
      - `icons/android/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/` (`ic_launcher.png`, `ic_launcher_round.png`, `ic_launcher_foreground.png`)
-4. **Đa ngôn ngữ: 25 ngôn ngữ Store phổ biến & Render đa chữ viết / RTL**
-   - Hỗ trợ **25 ngôn ngữ phổ biến** trên App Store Connect & Google Play Console (`vi`, `en-US`, `en-GB`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `es-MX`, `fr-FR`, `de-DE`, `pt-BR`, `pt-PT`, `it`, `ru`, `id`, `th`, `ms`, `ar`, `hi`, `tr`, `nl-NL`, `pl`, `uk`, `sv`) cùng mã BCP-47 tùy chỉnh.
-   - **4 gói thêm nhanh 1 chạm**: `Global Top 5`, `Southeast Asia`, `Europe`, `East Asia`.
-   - Tự động điền nội dung mẫu bản địa hóa (starter copy) cho từng ngôn ngữ, hiển thị ánh xạ mã **Fastlane iOS/Play**, theo dõi ma trận độ phủ slide và hỗ trợ override ảnh chụp màn hình riêng theo ngôn ngữ.
-   - Tự động chọn font hệ thống phù hợp cho chữ **CJK (Nhật/Hàn/Trung)**, **Thái**, **Devanagari**, **Cyrillic**, **tiếng Việt** và tự động căn phải (**RTL**) cho **tiếng Ả Rập** (`ar`).
-5. **Kiểm tra chuẩn Store tự động (Validator & Launch Readiness)**
-   - Banner tổng quan mức độ sẵn sàng (Launch Readiness), danh sách kiểm tra có bộ lọc (`All / Error / Warn / Pass`) và xác minh header file thực tế sau khi xuất (kích thước, kênh alpha RGB8/RGBA8, giới hạn dung lượng, đường dẫn ảnh nguồn).
-   - Lưu báo cáo `validation_report.json` cùng bộ ảnh xuất.
-6. **Xuất Standard / Fastlane (`deliver` & `supply`) / Both + ZIP**
-   - Thanh tiến trình xuất theo thời gian thực ngay trong tab Export.
+4. **Multilingual: 32 Popular Store Locales & Multi-Script / RTL Rendering**
+   - Supports **32 popular App Store Connect & Google Play Console locales** (`en-US` default, `en-GB`, `en-AU`, `zh-Hans`, `zh-Hant`, `ja`, `ko`, `es-ES`, `es-MX`, `pt-BR`, `pt-PT`, `fr-FR`, `fr-CA`, `de-DE`, `it`, `ru`, `ar`, `he`, `hi`, `vi`, `id`, `th`, `ms`, `tr`, `nl-NL`, `pl`, `uk`, `sv`, `da`, `el`, `cs`, `ro`) plus custom BCP-47 tags.
+   - **5 one-click regional packs**: `Global Top 5`, `Americas`, `Southeast Asia`, `Europe`, `East Asia`.
+   - Starter copy per locale, **Fastlane iOS/Play code mapping**, slide coverage matrix, and per-locale screenshot overrides.
+   - Automatic system font selection for **CJK**, **Thai**, **Devanagari**, **Greek**, **Cyrillic**, **Vietnamese**, plus automatic **RTL** alignment for **Arabic** (`ar`) and **Hebrew** (`he`).
+5. **Automated Compliance Validator & Launch Readiness**
+   - Launch Readiness banner with `All / Error / Warn / Pass` filters and post-export binary header checks (dimensions, RGB8/RGBA8 alpha channels, byte caps, source image paths).
+   - Writes `validation_report.json` alongside exported assets.
+6. **Standard / Fastlane (`deliver` & `supply`) / Both + ZIP Export**
+   - Real-time export progress bar inside the Export tab.
    - Standard: `app_store/<locale>/<target>/01_slide.png`, `google_play/<locale>/...`, `icons/...`
-   - Fastlane: `fastlane/screenshots/<apple_locale>/APP_IPHONE_63_01.png` và `fastlane/metadata/android/<play_locale>/images/{phoneScreenshots,featureGraphic,icon}.png`
-   - Đóng gói tùy chọn `<app>_store_assets.zip`.
-7. **Trải nghiệm studio desktop: 12 ngôn ngữ giao diện, Undo/Redo, Phím tắt, Status Bar & Theme**
-   - **12 ngôn ngữ giao diện Studio** chọn qua menu Popover trên header (tự lưu cấu hình): `Tiếng Việt`, `English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Français`, `Deutsch`, `Português`, `Bahasa Indonesia`, `ภาษาไทย`.
-   - Lịch sử **Undo / Redo** có giới hạn và gộp thao tác gõ phím liên tiếp (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`).
-   - Phím tắt nhanh: `Cmd/Ctrl+S` (Lưu), `Cmd/Ctrl+Shift+S` (Lưu thành), `Cmd/Ctrl+O` (Mở), `Cmd/Ctrl+E` (Xuất), `Cmd/Ctrl+N` (Thêm slide), `Cmd/Ctrl+D` (Nhân bản slide), `Cmd/Ctrl+1..4` (Chuyển tab), `Cmd/Ctrl+=/- /0` (Zoom).
-   - Thanh trạng thái (Status Bar) dưới cùng hiển thị tệp dự án/trạng thái chưa lưu, locale, thông số target, số bước undo và nút kiểm tra chuẩn Store.
-   - Chuyển nhanh **Dark / Light theme** trực tiếp trên thanh tiêu đề.
+   - Fastlane: `fastlane/screenshots/<apple_locale>/APP_IPHONE_63_01.png` and `fastlane/metadata/android/<play_locale>/images/{phoneScreenshots,featureGraphic,icon}.png`
+   - Optional `<app>_store_assets.zip` archive.
+7. **Desktop Studio UX: 20 UI Languages (English Default), Undo/Redo, Shortcuts, Status Bar & Themes**
+   - **20 Studio UI languages** (default **English**) via a 3-column header popover with live placeholder updates and persistence: `English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Português`, `Français`, `Deutsch`, `Italiano`, `Русский`, `العربية`, `हिन्दी`, `Tiếng Việt`, `Bahasa Indonesia`, `ภาษาไทย`, `Türkçe`, `Nederlands`, `Polski`, `Bahasa Melayu`.
+   - Bounded **Undo / Redo** with typing coalescing (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`).
+   - Shortcuts: `Cmd/Ctrl+S` (Save), `Cmd/Ctrl+Shift+S` (Save As), `Cmd/Ctrl+O` (Open), `Cmd/Ctrl+E` (Export), `Cmd/Ctrl+N` (New slide), `Cmd/Ctrl+D` (Duplicate slide), `Cmd/Ctrl+1..5` (Tabs), `Cmd/Ctrl+=/- /0` (Zoom).
+   - Bottom Status Bar showing project file / dirty state, locale, target spec, undo depth, and compliance badge.
+   - Instant **Dark / Light theme** switcher.
+8. **MCP Server for Google Play Console & Apple App Store Connect (`shipapp-mcp`)**
+   - Pure-Rust headless **Model Context Protocol (MCP)** stdio server (`rustls`, `ring` RS256, `p256` ES256 — zero OpenSSL or GUI dependencies) packaged as both `shipapp-mcp` and `shipapp mcp`.
+   - Exposes **45 tools**, **4 resources**, and **4 prompts** covering Google Play Android Publisher API v3 (edits, listings, screenshots/icons/Feature Graphic uploads, tracks, AAB bundles, reviews), Apple App Store Connect API v1 (apps, versions, localizations, 3-step screenshot uploads with MD5 verification, builds, TestFlight beta groups, reviews, review submissions), ShipApp validation/export/sync bridges (including localized SEO metadata), and **9 AI Assistant tools** (including `ai_generate_localized_store_pack` and `ai_autopublish_to_stores`).
+   - Safe defaults: uncommitted edits (`commit=false` / `commit_google_play=false`), dry-run asset sync & AI autopublish (`dry_run=true`), draft App Review submissions (`confirm_submit=false`), zero secret logging, and zero Bearer-token forwarding to pre-signed Apple upload URLs. See **[docs/MCP.md](docs/MCP.md)** for full setup and client configs.
+9. **Multi-Provider AI Studio & CLI (`shipapp-ai`)**
+   - Connect **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Ollama** (local), or any **OpenAI-compatible** endpoint via the **`AI Studio`** tab (`Cmd/Ctrl+5`), `~/.config/shipapp/ai_config.json` (`0600`), or environment variables (`SHIPAPP_AI_*`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`).
+   - Built-in workflows: **ASO/SEO Copywriter** (persists `store_listings` & exports Fastlane metadata files), **1-Click Translate & Full SEO Pack** (32 locales + optional per-locale AI backgrounds via `localized_background_images`), **Design & Layout Director** (picks from 100 presets, undoable), **AI Image Generation** (all locales or active-locale scoped), **automated Google Play & App Store Connect publishing**, **review reply drafting**, and **metadata optimization**. See **[docs/AI.md](docs/AI.md)**.
 
-## Bảng kích thước chuẩn 2026
+## 2026 Store Asset Specifications
 
-| Nền tảng | Target | Kích thước | Định dạng xuất |
+| Platform | Target | Dimensions | Export Format |
 | :--- | :--- | :--- | :--- |
-| Apple App Store | iPhone 6.3" Dynamic Island *(bắt buộc)* | `1206 × 2622` | PNG RGB 24-bit / JPEG (no alpha) |
-| Apple App Store | iPhone 6.9" Pro Max | `1320 × 2868` | PNG RGB 24-bit / JPEG (no alpha) |
-| Apple App Store | iPhone 6.5" Face ID | `1284 × 2778` | PNG RGB 24-bit / JPEG (no alpha) |
-| Apple App Store | iPad 13" Pro/Air | `2064 × 2752` | PNG RGB 24-bit / JPEG (no alpha) |
-| Apple App Store | iPad 11" | `1668 × 2388` | PNG RGB 24-bit / JPEG (no alpha) |
-| Google Play | Phone Portrait *(bắt buộc 2–8 ảnh)* | `1080 × 1920` | PNG RGB 24-bit / JPEG (`<= 8 MB`) |
-| Google Play | Phone Landscape | `1920 × 1080` | PNG RGB 24-bit / JPEG (`<= 8 MB`) |
-| Google Play | Tablet 7" / 10" | `1200 × 1920` / `1600 × 2560` | PNG RGB 24-bit / JPEG (`<= 8 MB`) |
-| Google Play | Feature Graphic | `1024 × 500` | PNG RGB 24-bit / JPEG (no alpha) |
+| Apple App Store | iPhone 6.3" Dynamic Island *(required)* | `1206 × 2622` | 24-bit RGB PNG / JPEG (no alpha) |
+| Apple App Store | iPhone 6.9" Pro Max | `1320 × 2868` | 24-bit RGB PNG / JPEG (no alpha) |
+| Apple App Store | iPhone 6.5" Face ID | `1284 × 2778` | 24-bit RGB PNG / JPEG (no alpha) |
+| Apple App Store | iPad 13" Pro/Air | `2064 × 2752` | 24-bit RGB PNG / JPEG (no alpha) |
+| Apple App Store | iPad 11" | `1668 × 2388` | 24-bit RGB PNG / JPEG (no alpha) |
+| Google Play | Phone Portrait *(required 2–8 images)* | `1080 × 1920` | 24-bit RGB PNG / JPEG (`<= 8 MB`) |
+| Google Play | Phone Landscape | `1920 × 1080` | 24-bit RGB PNG / JPEG (`<= 8 MB`) |
+| Google Play | Tablet 7" / 10" | `1200 × 1920` / `1600 × 2560` | 24-bit RGB PNG / JPEG (`<= 8 MB`) |
+| Google Play | Feature Graphic | `1024 × 500` | 24-bit RGB PNG / JPEG (no alpha) |
 | Store Icons | App Store / Google Play | `1024 × 1024` / `512 × 512` | RGB8 (no alpha) / RGBA8 (`<= 1024 KB`) |
 
-## Yêu cầu hệ thống
+## System Requirements
 
-- **Rust** toolchain mới (edition 2024, đã kiểm thử với `rustc 1.100`).
+- **Rust** toolchain (edition 2024, tested with `rustc 1.100`).
 - **Linux (Ubuntu/Debian)**:
   ```bash
   sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
@@ -106,51 +115,94 @@
 - **macOS**: Xcode Command Line Tools (`xcode-select --install`).
 - **Windows**: Visual Studio C++ Build Tools (Desktop development with C++).
 
-## Cách sử dụng
+## Usage
 
-### Chạy ứng dụng desktop GPUI
+### Launch the GPUI Desktop Studio
 ```bash
 cargo run
 ```
 
-### Chạy chế độ dòng lệnh (CLI) cho CI/CD
+### Headless CLI for CI/CD
 ```bash
-# Tạo file dự án mẫu song ngữ VI / EN
+# Generate a demo project (English en-US default, with VI sample translation)
 cargo run -- init-demo ./demo.shipapp.json
 
-# Kiểm tra tuân thủ chuẩn App Store & Google Play
-cargo run -- validate ./demo.shipapp.json --lang vi
+# Validate against 2026 App Store & Google Play rules (supports all 20 UI language codes)
+cargo run -- validate ./demo.shipapp.json --lang en
 
-# Xuất trọn bộ ảnh (Standard + Fastlane + ZIP)
+# Export full asset pack (Standard + Fastlane + ZIP)
 cargo run -- export ./demo.shipapp.json --out ./dist/store_assets --layout both --format png --zip
 ```
 
-Tích hợp Fastlane sau khi xuất:
-- **iOS (`deliver`)**: trỏ `screenshots_path` tới `<out>/fastlane/screenshots`.
-- **Android (`supply`)**: trỏ `metadata_path` tới `<out>/fastlane/metadata/android`.
+Fastlane integration:
+- **iOS (`deliver`)**: set `screenshots_path` to `<out>/fastlane/screenshots`.
+- **Android (`supply`)**: set `metadata_path` to `<out>/fastlane/metadata/android`.
 
-## Kiểm thử
+### MCP Server Quickstart (`shipapp-mcp`)
+```bash
+# Build headless MCP binary (no GUI dependencies)
+cargo build -p shipapp-mcp --release
+
+# Validate Google Play & App Store Connect credentials safely (no secrets printed)
+./target/release/shipapp-mcp --check-auth
+
+# Run stdio MCP server (standalone or via main binary)
+./target/release/shipapp-mcp
+# or: cargo run -- mcp
+```
+
+Full setup instructions, environment variables, Antigravity/Claude/Cursor/VS Code configs, and the 45-tool reference live in **[docs/MCP.md](docs/MCP.md)**.
+
+### AI CLI Quickstart (`shipapp ai`)
+```bash
+# Inspect safe redacted AI configuration status
+shipapp ai status
+
+# Generate ASO screenshot, Feature Graphic, and SEO listing copy
+shipapp ai aso ./demo.shipapp.json --description "Smart habit tracker" --locale en-US --tone Professional --apply
+
+# Batch-translate into regional packs or CSV locales
+shipapp ai translate ./demo.shipapp.json --locales global_top5 --source en-US --apply
+
+# Generate localized SEO listings + optional per-locale AI backgrounds
+shipapp ai seo-pack ./demo.shipapp.json --description "Smart habit tracker" --locales en-US,vi,ja --with-images --apply
+
+# End-to-end auto-publish (dry-run by default; add --live after reviewing)
+shipapp ai publish ./demo.shipapp.json --description "Smart habit tracker" --locales en-US,vi --platform both --version-id <APPLE_VERSION_ID> --with-images
+
+# Recommend template, palette & layouts from 100 built-in presets
+shipapp ai design ./demo.shipapp.json --description "Minimalist habit tracker" --dark --apply
+
+# Generate a PNG background or app icon (slide-bg, feature-bg, icon)
+shipapp ai image --target slide-bg --prompt "Clean deep indigo abstract gradient mesh, no text" --out ./assets/bg.png
+```
+
+See **[docs/AI.md](docs/AI.md)** for all 5 providers (`OpenAI`, `Gemini`, `Claude`, `Ollama`, `OpenAI-compatible`), environment variables, and `ai_config.json` (`0600`) setup.
+
+## Testing
 
 ```bash
 cargo test --workspace
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 ## GitHub Actions (CI & Release)
 
-Dự án đã cấu hình sẵn 2 workflow tự động build cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)** trên **3 runner** (giảm tải hàng đợi macOS):
+Two automated workflows build **macOS (ARM64 & Intel)**, **Windows (x64)**, and **Linux (x64)** across **3 runners**:
 
-- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Chạy khi push lên `main`, mở Pull Request hoặc kích hoạt thủ công (`workflow_dispatch`).
-  - `lint-and-test`: chạy `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked` và `cargo test -p shipapp-app --locked` trên `ubuntu-latest`.
-  - `build`: build bản release trên 3 runner (`macos-15` build native `aarch64-apple-darwin` và cross-compile `x86_64-apple-darwin` kèm kiểm tra `lipo -archs`; `windows-latest` cho `x86_64-pc-windows-msvc`; `ubuntu-latest` cho `x86_64-unknown-linux-gnu`), chạy smoke-test CLI và upload artifact kèm checksum `.sha256` (macOS đóng gói `ShipApp.app` trong `.tar.gz`, Linux `.tar.gz`, Windows `.zip`).
-  - Khi kích hoạt thủ công qua `workflow_dispatch`, có thể chọn pool runner macOS (`macos_runner`: `macos-15`, `macos-26`, `macos-latest`, `self-hosted`).
-- **[.github/workflows/release.yml](.github/workflows/release.yml)**: Chạy khi push tag `v*` (hoặc `workflow_dispatch` kèm tùy chọn `macos_runner`), dùng cùng cấu hình 3 runner để xuất cả 4 gói release kèm version trong `Info.plist`, tạo `SHA256SUMS.txt` và tự động phát hành **GitHub Release**:
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pushes to `main`, Pull Requests, and `workflow_dispatch`.
+  - `lint-and-test`: runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-ai --locked`, `cargo test -p shipapp-mcp --release --locked`, and `cargo test -p shipapp-app --locked`.
+  - `build`: compiles release binaries for both `shipapp` and `shipapp-mcp` on `macos-15-intel` (ARM64 + x86_64 with `lipo -archs`), `windows-latest`, and `ubuntu-latest`, runs CLI + `--check-auth` smoke tests, and uploads archives with `.sha256` checksums.
+  - Supports `workflow_dispatch` input `macos_runner` (`macos-15-intel`, `macos-26-intel`, `macos-15`, `macos-26`, `macos-latest`, `self-hosted`).
+- **[.github/workflows/release.yml](.github/workflows/release.yml)**: Runs on `v*` tags (or `workflow_dispatch`), packages `shipapp` + `shipapp-mcp` archives with `SHA256SUMS.txt`, and publishes a **GitHub Release**:
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
   ```
 
-## Kiến trúc Workspace
+## Workspace Architecture
 
-- `crates/shipapp-core`: Mô hình dự án (`.shipapp.json`), spec kích thước 2026, i18n VI/EN, 6 template thiết kế, bộ render CPU `tiny-skia` + `cosmic-text` + `resvg`, validator và batch exporter/ZIP.
-- `crates/shipapp-app`: Ứng dụng desktop GPUI (`gpui-kit`) + CLI (`clap`).
+- `crates/shipapp-core`: Project model (`.shipapp.json`), 2026 store specs, 20-language UI i18n (English default), 32 store locales, 100+ templates, CPU renderer (`tiny-skia` + `cosmic-text` + `resvg`), compliance validator, and batch exporter/ZIP.
+- `crates/shipapp-ai`: Multi-provider AI client & workflows for OpenAI, Google Gemini, Anthropic Claude, Ollama local, and OpenAI-compatible endpoints (pure-Rust `reqwest` + `rustls`, zero OpenSSL).
+- `crates/shipapp-mcp`: Headless MCP stdio server (`shipapp-mcp`) for Google Play Android Publisher API v3, Apple App Store Connect API v1, ShipApp asset sync bridges, and AI Assistant tools (pure-Rust `rustls` + `ring` + `p256`).
+- `crates/shipapp-app`: GPUI desktop studio (`gpui-kit`) + CLI (`clap`, including `shipapp mcp` and `shipapp ai`).

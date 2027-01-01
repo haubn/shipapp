@@ -32,8 +32,8 @@ pub fn load_project(path: &Path) -> Result<ShipProject> {
 
     if project.locales.is_empty() {
         project.locales.push(LocaleEntry {
-            code: "vi".into(),
-            name: "Tiếng Việt".into(),
+            code: "en-US".into(),
+            name: "English (US)".into(),
         });
     }
 

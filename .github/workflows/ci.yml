@@ -8,10 +8,12 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: "macOS runner label (switch if a GitHub pool is congested)"
+        description: "macOS runner label (Intel pools avoid ARM64 capacity queues)"
         type: choice
-        default: macos-15
+        default: macos-15-intel
         options:
+          - macos-15-intel
+          - macos-26-intel
           - macos-15
           - macos-26
           - macos-latest
@@ -63,6 +65,12 @@ jobs:
       - name: Run core tests (release)
         run: cargo test -p shipapp-core --release --locked
 
+      - name: Run AI tests
+        run: cargo test -p shipapp-ai --locked
+
+      - name: Run MCP tests
+        run: cargo test -p shipapp-mcp --release --locked
+
       - name: Run app unit tests
         run: cargo test -p shipapp-app --locked
 
@@ -74,7 +82,7 @@ jobs:
       matrix:
         include:
           - name: macOS (ARM64 + Intel)
-            os: ${{ inputs.macos_runner || 'macos-15' }}
+            os: ${{ inputs.macos_runner || 'macos-15-intel' }}
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             cache_key: shipapp-macos
           - name: Windows x64
@@ -123,7 +131,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.cache_key }}
+          key: ${{ matrix.cache_key }}-${{ runner.arch }}
 
       - name: Build release binaries (macOS ARM64 + Intel)
         if: runner.os == 'macOS'
@@ -132,12 +140,12 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           set -euo pipefail
-          cargo build --release --locked --target aarch64-apple-darwin -p shipapp-app
-          cargo build --release --locked --target x86_64-apple-darwin -p shipapp-app
+          cargo build --release --locked --target aarch64-apple-darwin -p shipapp-app -p shipapp-mcp
+          cargo build --release --locked --target x86_64-apple-darwin -p shipapp-app -p shipapp-mcp
 
       - name: Build release binary (Linux / Windows)
         if: runner.os != 'macOS'
-        run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app
+        run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app -p shipapp-mcp
 
       - name: Smoke test CLI (macOS)
         if: runner.os == 'macOS'
@@ -146,22 +154,30 @@ jobs:
           set -euo pipefail
           ARM_BIN="target/aarch64-apple-darwin/release/shipapp"
           X64_BIN="target/x86_64-apple-darwin/release/shipapp"
+          ARM_MCP="target/aarch64-apple-darwin/release/shipapp-mcp"
+          X64_MCP="target/x86_64-apple-darwin/release/shipapp-mcp"
           lipo -archs "$ARM_BIN" | grep -qw arm64
           lipo -archs "$X64_BIN" | grep -qw x86_64
+          lipo -archs "$ARM_MCP" | grep -qw arm64
+          lipo -archs "$X64_MCP" | grep -qw x86_64
           TMPDIR_SMOKE="$(mktemp -d)"
           trap 'rm -rf "$TMPDIR_SMOKE"' EXIT
           if [[ "$(uname -m)" == "arm64" ]]; then
             "$ARM_BIN" init-demo "$TMPDIR_SMOKE/demo-arm64.shipapp.json"
-            "$ARM_BIN" validate "$TMPDIR_SMOKE/demo-arm64.shipapp.json" --lang vi
+            "$ARM_BIN" validate "$TMPDIR_SMOKE/demo-arm64.shipapp.json" --lang en
+            "$ARM_MCP" --check-auth
             if arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
               arch -x86_64 "$X64_BIN" init-demo "$TMPDIR_SMOKE/demo-x64.shipapp.json"
-              arch -x86_64 "$X64_BIN" validate "$TMPDIR_SMOKE/demo-x64.shipapp.json" --lang vi
+              arch -x86_64 "$X64_BIN" validate "$TMPDIR_SMOKE/demo-x64.shipapp.json" --lang en
+              arch -x86_64 "$X64_MCP" --check-auth
             else
               echo "::notice::Rosetta 2 unavailable; verified x86_64 Mach-O slice via lipo."
             fi
           else
             "$X64_BIN" init-demo "$TMPDIR_SMOKE/demo-x64.shipapp.json"
-            "$X64_BIN" validate "$TMPDIR_SMOKE/demo-x64.shipapp.json" --lang vi
+            "$X64_BIN" validate "$TMPDIR_SMOKE/demo-x64.shipapp.json" --lang en
+            "$X64_MCP" --check-auth
+            echo "::notice::Built on Intel macOS host ($(uname -m)); verified arm64 Mach-O slices via lipo."
           fi
 
       - name: Smoke test CLI (Linux)
@@ -169,22 +185,26 @@ jobs:
         shell: bash
         run: |
           BIN="target/${{ matrix.target }}/release/shipapp"
+          MCP="target/${{ matrix.target }}/release/shipapp-mcp"
           TMPDIR_SMOKE="$(mktemp -d)"
           trap 'rm -rf "$TMPDIR_SMOKE"' EXIT
           "$BIN" init-demo "$TMPDIR_SMOKE/demo.shipapp.json"
-          "$BIN" validate "$TMPDIR_SMOKE/demo.shipapp.json" --lang vi
+          "$BIN" validate "$TMPDIR_SMOKE/demo.shipapp.json" --lang en
+          "$MCP" --check-auth
 
       - name: Smoke test CLI (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = "target/${{ matrix.target }}/release/shipapp.exe"
+          $mcp = "target/${{ matrix.target }}/release/shipapp-mcp.exe"
           $smokeDir = Join-Path $env:RUNNER_TEMP "shipapp-smoke"
           New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
           try {
             $demoPath = Join-Path $smokeDir "demo.shipapp.json"
             & $bin init-demo $demoPath
-            & $bin validate $demoPath --lang vi
+            & $bin validate $demoPath --lang en
+            & $mcp --check-auth
           } finally {
             Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
           }
@@ -204,6 +224,8 @@ jobs:
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "target/${TARGET}/release/shipapp" "${APP_DIR}/Contents/MacOS/shipapp"
             chmod +x "${APP_DIR}/Contents/MacOS/shipapp"
+            cp "target/${TARGET}/release/shipapp-mcp" "${STAGE}/shipapp-mcp"
+            chmod +x "${STAGE}/shipapp-mcp"
             cat > "${APP_DIR}/Contents/Info.plist" <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -231,7 +253,7 @@ jobs:
           </plist>
           EOF
             cp README.md "${STAGE}/README.md"
-            tar -czf "dist/${ASSET}.tar.gz" -C "${STAGE}" ShipApp.app README.md
+            tar -czf "dist/${ASSET}.tar.gz" -C "${STAGE}" ShipApp.app shipapp-mcp README.md
             (cd dist && shasum -a 256 "${ASSET}.tar.gz" > "${ASSET}.tar.gz.sha256")
             rm -rf "${STAGE}"
           done
@@ -247,6 +269,8 @@ jobs:
           mkdir -p "$STAGE"
           cp "target/${{ matrix.target }}/release/shipapp" "$STAGE/shipapp"
           chmod +x "$STAGE/shipapp"
+          cp "target/${{ matrix.target }}/release/shipapp-mcp" "$STAGE/shipapp-mcp"
+          chmod +x "$STAGE/shipapp-mcp"
           cp README.md "$STAGE/README.md"
           tar -czf "dist/${ASSET}.tar.gz" -C dist "$ASSET"
           (cd dist && sha256sum "${ASSET}.tar.gz" > "${ASSET}.tar.gz.sha256")
@@ -260,6 +284,7 @@ jobs:
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/shipapp.exe" "$stage/shipapp.exe"
+          Copy-Item "target/${{ matrix.target }}/release/shipapp-mcp.exe" "$stage/shipapp-mcp.exe"
           Copy-Item "README.md" "$stage/README.md"
           $zipPath = "dist/$asset.zip"
           Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -Force

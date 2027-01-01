@@ -366,6 +366,55 @@ pub fn validate_project(project: &ShipProject, project_dir: Option<&Path>) -> Va
         });
     }
 
+    if !project.store_listings.is_empty() {
+        let mut seo_errors = 0usize;
+        for (loc, listing) in &project.store_listings {
+            let checks: &[(&str, &str, usize, Option<StorePlatform>)] = &[
+                ("play_title", &listing.play_title, 30, Some(StorePlatform::GooglePlay)),
+                ("play_short_description", &listing.play_short_description, 80, Some(StorePlatform::GooglePlay)),
+                ("play_full_description", &listing.play_full_description, 4000, Some(StorePlatform::GooglePlay)),
+                ("app_store_name", &listing.app_store_name, 30, Some(StorePlatform::AppStore)),
+                ("app_store_subtitle", &listing.app_store_subtitle, 30, Some(StorePlatform::AppStore)),
+                ("app_store_keywords", &listing.app_store_keywords, 100, Some(StorePlatform::AppStore)),
+                ("app_store_promotional_text", &listing.app_store_promotional_text, 170, Some(StorePlatform::AppStore)),
+                ("app_store_description", &listing.app_store_description, 4000, Some(StorePlatform::AppStore)),
+                ("app_store_whats_new", &listing.app_store_whats_new, 4000, Some(StorePlatform::AppStore)),
+            ];
+            for &(field, val, limit, platform) in checks {
+                let len = val.chars().count();
+                if len > limit {
+                    seo_errors += 1;
+                    items.push(ValidationItem {
+                        code: format!("SEO_LIMIT_{}_{}", loc, field.to_ascii_uppercase()),
+                        severity: ValidationSeverity::Error,
+                        platform,
+                        title_vi: format!("Vượt giới hạn ký tự {field} ({loc}): {len}/{limit}"),
+                        title_en: format!("{field} exceeds limit ({loc}): {len}/{limit}"),
+                        detail_vi: format!("Rút gọn xuống tối đa {limit} ký tự trước khi cập nhật lên Store."),
+                        detail_en: format!("Shorten to at most {limit} characters before publishing to the store."),
+                    });
+                }
+            }
+        }
+        if seo_errors == 0 {
+            items.push(ValidationItem {
+                code: "STORE_LISTING_SEO_VALID".into(),
+                severity: ValidationSeverity::Pass,
+                platform: None,
+                title_vi: format!(
+                    "Metadata SEO hợp lệ cho {} ngôn ngữ",
+                    project.store_listings.len()
+                ),
+                title_en: format!(
+                    "SEO store listings valid across {} locale(s)",
+                    project.store_listings.len()
+                ),
+                detail_vi: "Tất cả tiêu đề, phụ đề, từ khóa và mô tả đều nằm trong giới hạn 2026.".into(),
+                detail_en: "All titles, subtitles, keywords, and descriptions meet 2026 store limits.".into(),
+            });
+        }
+    }
+
     items.push(ValidationItem {
         code: "NO_ALPHA_SCREENSHOTS".into(),
         severity: ValidationSeverity::Pass,

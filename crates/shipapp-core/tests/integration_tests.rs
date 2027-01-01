@@ -2,7 +2,7 @@ use image::{ColorType, ImageReader, Rgba, RgbaImage};
 use shipapp_core::{
     APP_STORE_ICON_SIZE, BackgroundStyle, DecorationStyle, DesignOverlay, DesignTemplate,
     DeviceTarget, ExportLayout, GOOGLE_PLAY_FEATURE_GRAPHIC, GOOGLE_PLAY_ICON_MAX_BYTES,
-    GOOGLE_PLAY_ICON_SIZE, HexColor, OutputFormat, OverlayContent, POPULAR_STORE_LOCALES,
+    GOOGLE_PLAY_ICON_SIZE, HexColor, LocalizedStoreListing, OutputFormat, OverlayContent, POPULAR_STORE_LOCALES,
     RenderEngine, ShapeKind, ShipProject, SlideLayout, TemplateCategory, TextKey, UiLang,
     ValidationSeverity, apple_fastlane_locale, built_in_templates, export_project, is_rtl_locale,
     load_project, play_fastlane_locale, save_project, starter_banner_text, starter_slide_text,
@@ -461,8 +461,10 @@ fn export_both_with_zip_and_verify_headers() {
 }
 
 #[test]
-fn ui_lang_12_languages_complete_and_serde_roundtrip() {
-    assert_eq!(UiLang::ALL.len(), 12, "Expected 12 UI languages");
+fn ui_lang_20_languages_complete_and_serde_roundtrip() {
+    assert_eq!(UiLang::default(), UiLang::En, "English must be default UI language");
+    assert_eq!(UiLang::ALL.len(), 20, "Expected 20 UI languages");
+    assert_eq!(UiLang::ALL[0], UiLang::En, "English should be listed first");
 
     let mut codes = HashSet::new();
     let mut names = HashSet::new();
@@ -485,29 +487,34 @@ fn ui_lang_12_languages_complete_and_serde_roundtrip() {
     }
 
     assert_eq!(UiLang::from_code("zh-CN"), Some(UiLang::ZhHans));
+    assert_eq!(UiLang::from_code("zh"), Some(UiLang::ZhHans));
     assert_eq!(UiLang::from_code("zh-TW"), Some(UiLang::ZhHant));
+    assert_eq!(UiLang::from_code("zh-HK"), Some(UiLang::ZhHant));
     assert_eq!(UiLang::from_code("ja-JP"), Some(UiLang::Ja));
+    assert_eq!(UiLang::from_code("ko-KR"), Some(UiLang::Ko));
+    assert_eq!(UiLang::from_code("es-ES"), Some(UiLang::Es));
+    assert_eq!(UiLang::from_code("es-MX"), Some(UiLang::Es));
     assert_eq!(UiLang::from_code("pt-BR"), Some(UiLang::Pt));
+    assert_eq!(UiLang::from_code("pt-PT"), Some(UiLang::Pt));
+    assert_eq!(UiLang::from_code("fr-FR"), Some(UiLang::Fr));
+    assert_eq!(UiLang::from_code("de-DE"), Some(UiLang::De));
+    assert_eq!(UiLang::from_code("it-IT"), Some(UiLang::It));
+    assert_eq!(UiLang::from_code("ru-RU"), Some(UiLang::Ru));
+    assert_eq!(UiLang::from_code("ar-SA"), Some(UiLang::Ar));
+    assert_eq!(UiLang::from_code("hi-IN"), Some(UiLang::Hi));
+    assert_eq!(UiLang::from_code("tr-TR"), Some(UiLang::Tr));
+    assert_eq!(UiLang::from_code("nl-NL"), Some(UiLang::Nl));
+    assert_eq!(UiLang::from_code("pl-PL"), Some(UiLang::Pl));
+    assert_eq!(UiLang::from_code("ms"), Some(UiLang::Ms));
 
     let en_tab = tr(UiLang::En, TextKey::TabScreenshots);
-    for &lang in &[
-        UiLang::ZhHans,
-        UiLang::ZhHant,
-        UiLang::Ja,
-        UiLang::Ko,
-        UiLang::Es,
-        UiLang::Fr,
-        UiLang::De,
-        UiLang::Pt,
-        UiLang::Id,
-        UiLang::Th,
-    ] {
+    for &lang in UiLang::ALL {
         assert_ne!(
             tr(lang, TextKey::ActionExport),
             "",
             "ActionExport should be non-empty for {lang:?}"
         );
-        if lang != UiLang::De {
+        if !matches!(lang, UiLang::En | UiLang::De | UiLang::Nl) {
             assert_ne!(
                 tr(lang, TextKey::TabScreenshots),
                 en_tab,
@@ -518,11 +525,26 @@ fn ui_lang_12_languages_complete_and_serde_roundtrip() {
 }
 
 #[test]
-fn popular_25_store_locales_fastlane_and_multilingual_render() {
+fn popular_32_store_locales_fastlane_and_multilingual_render() {
+    assert_eq!(
+        ShipProject::demo_project().active_locale,
+        "en-US",
+        "Demo project should default to en-US"
+    );
+    assert_eq!(
+        ShipProject::demo_project().locales[0].code,
+        "en-US",
+        "en-US should be the first locale in demo_project"
+    );
     assert_eq!(
         POPULAR_STORE_LOCALES.len(),
-        25,
-        "Expected 25 popular store locales"
+        32,
+        "Expected 32 popular store locales"
+    );
+    assert_eq!(
+        POPULAR_STORE_LOCALES[0].code,
+        "en-US",
+        "en-US should be the first popular store locale"
     );
 
     let mut codes = HashSet::new();
@@ -543,20 +565,28 @@ fn popular_25_store_locales_fastlane_and_multilingual_render() {
     }
 
     assert_eq!(apple_fastlane_locale("en"), "en-US");
+    assert_eq!(apple_fastlane_locale("en-AU"), "en-AU");
+    assert_eq!(apple_fastlane_locale("fr-CA"), "fr-CA");
     assert_eq!(apple_fastlane_locale("zh-CN"), "zh-Hans");
     assert_eq!(apple_fastlane_locale("zh-TW"), "zh-Hant");
     assert_eq!(play_fastlane_locale("ja-JP"), "ja-JP");
     assert_eq!(play_fastlane_locale("ko-KR"), "ko-KR");
     assert_eq!(apple_fastlane_locale("ar-SA"), "ar-SA");
+    assert_eq!(play_fastlane_locale("he"), "iw-IL");
+    assert_eq!(apple_fastlane_locale("iw"), "he");
+    assert_eq!(play_fastlane_locale("el"), "el-GR");
+    assert_eq!(play_fastlane_locale("cs"), "cs-CZ");
+    assert_eq!(play_fastlane_locale("da"), "da-DK");
     assert!(is_rtl_locale("ar"));
     assert!(is_rtl_locale("ar-SA"));
+    assert!(is_rtl_locale("he"));
     assert!(!is_rtl_locale("vi"));
     assert!(!is_rtl_locale("en-US"));
 
     let mut project = ShipProject::demo_project();
     let sample_locales = [
-        "vi", "en-US", "ja", "ko", "zh-Hans", "zh-Hant", "th", "ar", "ru", "es-ES", "fr-FR",
-        "de-DE", "pt-BR", "id", "hi",
+        "en-US", "zh-Hans", "zh-Hant", "ja", "ko", "es-ES", "pt-BR", "fr-FR", "de-DE", "ru",
+        "ar", "hi", "th", "he", "el", "vi",
     ];
     for loc in sample_locales {
         project.ensure_locale_with_starter(loc, loc);
@@ -574,3 +604,125 @@ fn popular_25_store_locales_fastlane_and_multilingual_render() {
         assert!(has_variance, "Rendered slide for locale '{loc}' appears blank");
     }
 }
+
+#[test]
+fn localized_seo_listings_backgrounds_and_metadata_export() {
+    let dir = temp_test_dir("seo_localized");
+    let bg_en = dir.join("bg_en.png");
+    let bg_vi = dir.join("bg_vi.png");
+    let img_en = RgbaImage::from_pixel(64, 128, Rgba([20, 40, 220, 255]));
+    let img_vi = RgbaImage::from_pixel(64, 128, Rgba([220, 40, 40, 255]));
+    img_en.save(&bg_en).unwrap();
+    img_vi.save(&bg_vi).unwrap();
+
+    let mut project = ShipProject::demo_project();
+    project.slides.truncate(1);
+    project.enabled_targets = vec![DeviceTarget::IosPhone63, DeviceTarget::PlayPhonePortrait];
+    project.export.include_app_store_icon = false;
+    project.export.include_google_play_icon = false;
+    project.export.include_ios_iconset = false;
+    project.export.include_android_mipmap = false;
+    project.export.create_zip = false;
+    project.export.layout = ExportLayout::Both;
+    project.export.output_dir = dir.join("out").to_string_lossy().to_string();
+
+    project.slides[0]
+        .localized_background_images
+        .insert("en-US".into(), "bg_en.png".into());
+    project.slides[0]
+        .localized_background_images
+        .insert("vi".into(), "bg_vi.png".into());
+
+    project.store_listings.insert(
+        "en-US".into(),
+        LocalizedStoreListing {
+            app_store_name: "ShipApp".into(),
+            app_store_subtitle: "Focus & Plan Daily".into(),
+            app_store_keywords: "planner,habits,focus,tasks".into(),
+            app_store_promotional_text: "Ship faster in 2026.".into(),
+            app_store_description: "Full English description.".into(),
+            app_store_whats_new: "New AI Studio.".into(),
+            play_title: "ShipApp Daily Planner".into(),
+            play_short_description: "Organize tasks and habits fast.".into(),
+            play_full_description: "Full Google Play English description.".into(),
+        },
+    );
+    project.store_listings.insert(
+        "vi".into(),
+        LocalizedStoreListing {
+            app_store_name: "ShipApp".into(),
+            app_store_subtitle: "Lập kế hoạch mỗi ngày".into(),
+            app_store_keywords: "kế hoạch,công việc,tập trung".into(),
+            app_store_promotional_text: "Ra mắt AI Studio 2026.".into(),
+            app_store_description: "Mô tả đầy đủ tiếng Việt.".into(),
+            app_store_whats_new: "Thêm AI Studio.".into(),
+            play_title: "ShipApp - Lập Kế Hoạch".into(),
+            play_short_description: "Quản lý công việc và thói quen hiệu quả.".into(),
+            play_full_description: "Mô tả đầy đủ trên Google Play.".into(),
+        },
+    );
+
+    let proj_path = dir.join("seo.shipapp.json");
+    save_project(&proj_path, &project).unwrap();
+    let loaded = load_project(&proj_path).unwrap();
+    assert_eq!(loaded.store_listings.len(), 2);
+    assert_eq!(
+        loaded.store_listing_for_locale("EN-US").unwrap().play_title,
+        "ShipApp Daily Planner"
+    );
+    assert!(loaded.store_listing_for_locale("ja").is_none());
+
+    let ok_report = validate_project(&loaded, Some(&dir));
+    assert!(
+        ok_report
+            .items
+            .iter()
+            .any(|i| i.code == "STORE_LISTING_SEO_VALID" && i.severity == ValidationSeverity::Pass)
+    );
+
+    // Overflowing play_title & app_store_keywords must fail validation
+    let mut bad = loaded.clone();
+    bad.store_listings.get_mut("en-US").unwrap().play_title = "A".repeat(35);
+    bad.store_listings.get_mut("en-US").unwrap().app_store_keywords = "k".repeat(105);
+    let bad_report = validate_project(&bad, Some(&dir));
+    assert!(!bad_report.is_ready());
+    assert!(bad_report.error_count() >= 2);
+
+    // Verify per-locale AI background images render differently
+    let mut engine = RenderEngine::new();
+    let pm_en = engine
+        .render_slide(&loaded, 0, DeviceTarget::IosPhone63, "en-US", Some(&dir), Some(180))
+        .unwrap();
+    let pm_vi = engine
+        .render_slide(&loaded, 0, DeviceTarget::IosPhone63, "vi", Some(&dir), Some(180))
+        .unwrap();
+    assert_ne!(pm_en.data(), pm_vi.data());
+
+    // Verify Standard JSON + Fastlane metadata files are exported
+    let summary = export_project(&mut engine, &loaded, Some(&dir), |_| {}).unwrap();
+    assert!(summary.output_dir.join("metadata/en-US/store_listing.json").is_file());
+    assert!(summary.output_dir.join("metadata/vi/store_listing.json").is_file());
+    assert_eq!(
+        fs::read_to_string(summary.output_dir.join("fastlane/metadata/android/en-US/title.txt"))
+            .unwrap(),
+        "ShipApp Daily Planner"
+    );
+    assert_eq!(
+        fs::read_to_string(summary.output_dir.join("fastlane/metadata/android/vi/short_description.txt"))
+            .unwrap(),
+        "Quản lý công việc và thói quen hiệu quả."
+    );
+    assert_eq!(
+        fs::read_to_string(summary.output_dir.join("fastlane/metadata/en-US/keywords.txt"))
+            .unwrap(),
+        "planner,habits,focus,tasks"
+    );
+    assert_eq!(
+        fs::read_to_string(summary.output_dir.join("fastlane/metadata/vi/release_notes.txt"))
+            .unwrap(),
+        "Thêm AI Studio."
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+

@@ -5,7 +5,7 @@ use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform
 
 use crate::model::{BannerLayout, DeviceFrameStyle, ShipProject};
 use crate::project_io::resolve_asset_path;
-use crate::render::canvas::{load_source_image, paint_background};
+use crate::render::canvas::{blit_image_cover, load_source_image, paint_background};
 use crate::render::device::{DeviceRenderParams, draw_device_mockup};
 use crate::render::icon::IconMask;
 use crate::render::text::{
@@ -36,6 +36,22 @@ impl RenderEngine {
 
         let w = canvas_w as f32;
         let h = canvas_h as f32;
+        if let Some(resolved) = project.resolve_feature_background_image(locale, project_dir)
+            && let Ok(bg_img) =
+                load_source_image(&mut self.image_cache, &resolved, canvas_w.max(canvas_h))
+        {
+            blit_image_cover(
+                &mut pixmap,
+                &bg_img,
+                0.0,
+                0.0,
+                w,
+                h,
+                0.0,
+                Transform::identity(),
+                fast_preview,
+            );
+        }
         let dark_bg = !fg.background.is_light_surface();
         let accent = fg.background.accent_color();
         let copy = project.resolve_banner_text(locale);

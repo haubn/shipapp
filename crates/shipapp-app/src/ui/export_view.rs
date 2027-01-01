@@ -9,7 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use shipapp_core::{
-    DeviceTarget, ExportLayout, LOCALE_PACK_EAST_ASIA, LOCALE_PACK_EUROPE,
+    DeviceTarget, ExportLayout, LOCALE_PACK_AMERICAS, LOCALE_PACK_EAST_ASIA, LOCALE_PACK_EUROPE,
     LOCALE_PACK_GLOBAL_TOP5, LOCALE_PACK_SEA, OutputFormat, POPULAR_STORE_LOCALES, TextKey,
     ValidationSeverity, apple_fastlane_locale, estimate_export_count, find_store_locale,
     is_rtl_locale, play_fastlane_locale, tr,
@@ -402,6 +402,7 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
 
     let pack_defs: &[(&str, &str, &[&str])] = &[
         ("pack-top5", lang.pick("Top 5 toàn cầu", "Global Top 5"), LOCALE_PACK_GLOBAL_TOP5),
+        ("pack-americas", lang.pick("Châu Mỹ", "Americas"), LOCALE_PACK_AMERICAS),
         ("pack-sea", lang.pick("Đông Nam Á", "Southeast Asia"), LOCALE_PACK_SEA),
         ("pack-eu", lang.pick("Châu Âu", "Europe"), LOCALE_PACK_EUROPE),
         ("pack-ea", lang.pick("Đông Á", "East Asia"), LOCALE_PACK_EAST_ASIA),
@@ -601,7 +602,10 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                                 .children(pack_chips),
                                         )
                                         .child(field_label(
-                                            lang.pick("Thêm nhanh (25 ngôn ngữ Store)", "Quick add"),
+                                            lang.pick(
+                                                "Thêm nhanh (32 ngôn ngữ Store)",
+                                                "Quick add (32 Store Locales)",
+                                            ),
                                             cx,
                                         ))
                                         .child(

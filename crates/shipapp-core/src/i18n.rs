@@ -6,13 +6,11 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum UiLang {
     #[default]
-    #[serde(rename = "vi")]
-    Vi,
     #[serde(rename = "en")]
     En,
-    #[serde(rename = "zh-Hans", alias = "zh-CN", alias = "zh_cn")]
+    #[serde(rename = "zh-Hans", alias = "zh-CN", alias = "zh_cn", alias = "zh")]
     ZhHans,
-    #[serde(rename = "zh-Hant", alias = "zh-TW", alias = "zh_tw")]
+    #[serde(rename = "zh-Hant", alias = "zh-TW", alias = "zh_tw", alias = "zh-HK")]
     ZhHant,
     #[serde(rename = "ja", alias = "ja-JP")]
     Ja,
@@ -20,32 +18,58 @@ pub enum UiLang {
     Ko,
     #[serde(rename = "es", alias = "es-ES", alias = "es-MX")]
     Es,
+    #[serde(rename = "pt", alias = "pt-BR", alias = "pt-PT")]
+    Pt,
     #[serde(rename = "fr", alias = "fr-FR")]
     Fr,
     #[serde(rename = "de", alias = "de-DE")]
     De,
-    #[serde(rename = "pt", alias = "pt-BR", alias = "pt-PT")]
-    Pt,
+    #[serde(rename = "it", alias = "it-IT")]
+    It,
+    #[serde(rename = "ru", alias = "ru-RU")]
+    Ru,
+    #[serde(rename = "ar", alias = "ar-SA")]
+    Ar,
+    #[serde(rename = "hi", alias = "hi-IN")]
+    Hi,
+    #[serde(rename = "vi")]
+    Vi,
     #[serde(rename = "id")]
     Id,
     #[serde(rename = "th")]
     Th,
+    #[serde(rename = "tr", alias = "tr-TR")]
+    Tr,
+    #[serde(rename = "nl", alias = "nl-NL")]
+    Nl,
+    #[serde(rename = "pl", alias = "pl-PL")]
+    Pl,
+    #[serde(rename = "ms")]
+    Ms,
 }
 
 impl UiLang {
     pub const ALL: &'static [UiLang] = &[
-        Self::Vi,
         Self::En,
         Self::ZhHans,
         Self::ZhHant,
         Self::Ja,
         Self::Ko,
         Self::Es,
+        Self::Pt,
         Self::Fr,
         Self::De,
-        Self::Pt,
+        Self::It,
+        Self::Ru,
+        Self::Ar,
+        Self::Hi,
+        Self::Vi,
         Self::Id,
         Self::Th,
+        Self::Tr,
+        Self::Nl,
+        Self::Pl,
+        Self::Ms,
     ];
 
     pub fn next(self) -> Self {
@@ -62,69 +86,101 @@ impl UiLang {
 
     pub fn code(self) -> &'static str {
         match self {
-            Self::Vi => "vi",
             Self::En => "en",
             Self::ZhHans => "zh-Hans",
             Self::ZhHant => "zh-Hant",
             Self::Ja => "ja",
             Self::Ko => "ko",
             Self::Es => "es",
+            Self::Pt => "pt",
             Self::Fr => "fr",
             Self::De => "de",
-            Self::Pt => "pt",
+            Self::It => "it",
+            Self::Ru => "ru",
+            Self::Ar => "ar",
+            Self::Hi => "hi",
+            Self::Vi => "vi",
             Self::Id => "id",
             Self::Th => "th",
+            Self::Tr => "tr",
+            Self::Nl => "nl",
+            Self::Pl => "pl",
+            Self::Ms => "ms",
         }
     }
 
     pub fn short_badge(self) -> &'static str {
         match self {
-            Self::Vi => "VI",
             Self::En => "EN",
             Self::ZhHans => "简中",
             Self::ZhHant => "繁中",
             Self::Ja => "JA",
             Self::Ko => "KO",
             Self::Es => "ES",
+            Self::Pt => "PT",
             Self::Fr => "FR",
             Self::De => "DE",
-            Self::Pt => "PT",
+            Self::It => "IT",
+            Self::Ru => "RU",
+            Self::Ar => "AR",
+            Self::Hi => "HI",
+            Self::Vi => "VI",
             Self::Id => "ID",
             Self::Th => "TH",
+            Self::Tr => "TR",
+            Self::Nl => "NL",
+            Self::Pl => "PL",
+            Self::Ms => "MS",
         }
     }
 
     pub fn native_name(self) -> &'static str {
         match self {
-            Self::Vi => "Tiếng Việt",
             Self::En => "English",
             Self::ZhHans => "简体中文",
             Self::ZhHant => "繁體中文",
             Self::Ja => "日本語",
             Self::Ko => "한국어",
             Self::Es => "Español",
+            Self::Pt => "Português",
             Self::Fr => "Français",
             Self::De => "Deutsch",
-            Self::Pt => "Português",
+            Self::It => "Italiano",
+            Self::Ru => "Русский",
+            Self::Ar => "العربية",
+            Self::Hi => "हिन्दी",
+            Self::Vi => "Tiếng Việt",
             Self::Id => "Bahasa Indonesia",
             Self::Th => "ภาษาไทย",
+            Self::Tr => "Türkçe",
+            Self::Nl => "Nederlands",
+            Self::Pl => "Polski",
+            Self::Ms => "Bahasa Melayu",
         }
     }
 
     pub fn english_name(self) -> &'static str {
         match self {
-            Self::Vi => "Vietnamese",
             Self::En => "English",
             Self::ZhHans => "Chinese (Simplified)",
             Self::ZhHant => "Chinese (Traditional)",
             Self::Ja => "Japanese",
             Self::Ko => "Korean",
             Self::Es => "Spanish",
+            Self::Pt => "Portuguese",
             Self::Fr => "French",
             Self::De => "German",
-            Self::Pt => "Portuguese",
+            Self::It => "Italian",
+            Self::Ru => "Russian",
+            Self::Ar => "Arabic",
+            Self::Hi => "Hindi",
+            Self::Vi => "Vietnamese",
             Self::Id => "Indonesian",
             Self::Th => "Thai",
+            Self::Tr => "Turkish",
+            Self::Nl => "Dutch",
+            Self::Pl => "Polish",
+            Self::Ms => "Malay",
         }
     }
 
@@ -133,9 +189,7 @@ impl UiLang {
         if lower.is_empty() {
             return None;
         }
-        if lower.starts_with("vi") {
-            Some(Self::Vi)
-        } else if lower.starts_with("en") {
+        if lower.starts_with("en") {
             Some(Self::En)
         } else if lower.starts_with("zh-hant")
             || lower.starts_with("zh-tw")
@@ -151,16 +205,34 @@ impl UiLang {
             Some(Self::Ko)
         } else if lower.starts_with("es") {
             Some(Self::Es)
+        } else if lower.starts_with("pt") {
+            Some(Self::Pt)
         } else if lower.starts_with("fr") {
             Some(Self::Fr)
         } else if lower.starts_with("de") {
             Some(Self::De)
-        } else if lower.starts_with("pt") {
-            Some(Self::Pt)
+        } else if lower.starts_with("it") {
+            Some(Self::It)
+        } else if lower.starts_with("ru") {
+            Some(Self::Ru)
+        } else if lower.starts_with("ar") {
+            Some(Self::Ar)
+        } else if lower.starts_with("hi") {
+            Some(Self::Hi)
+        } else if lower.starts_with("vi") {
+            Some(Self::Vi)
         } else if lower.starts_with("id") {
             Some(Self::Id)
         } else if lower.starts_with("th") {
             Some(Self::Th)
+        } else if lower.starts_with("tr") {
+            Some(Self::Tr)
+        } else if lower.starts_with("nl") {
+            Some(Self::Nl)
+        } else if lower.starts_with("pl") {
+            Some(Self::Pl)
+        } else if lower.starts_with("ms") {
+            Some(Self::Ms)
         } else {
             None
         }
@@ -175,7 +247,7 @@ impl UiLang {
                 }
             }
         }
-        Self::Vi
+        Self::En
     }
 
     pub fn pick<'a>(self, vi: &'a str, en: &'a str) -> &'a str {
@@ -215,14 +287,14 @@ pub fn ui_prefs_path() -> Option<PathBuf> {
 
 pub fn load_ui_lang() -> UiLang {
     let Some(path) = ui_prefs_path() else {
-        return UiLang::Vi;
+        return UiLang::En;
     };
     let Ok(raw) = fs::read_to_string(&path) else {
-        return UiLang::Vi;
+        return UiLang::En;
     };
     serde_json::from_str::<UiPrefs>(&raw)
         .map(|p| p.ui_lang)
-        .unwrap_or(UiLang::Vi)
+        .unwrap_or(UiLang::En)
 }
 
 pub fn save_ui_lang(lang: UiLang) -> Result<()> {
@@ -243,18 +315,26 @@ pub fn save_ui_lang(lang: UiLang) -> Result<()> {
 
 pub fn format_export_complete(lang: UiLang, count: usize, elapsed_ms: u128) -> String {
     match lang {
-        UiLang::Vi => format!("Đã xuất xong {count} file trong {elapsed_ms} ms!"),
         UiLang::En => format!("Exported {count} files in {elapsed_ms} ms!"),
         UiLang::ZhHans => format!("已在 {elapsed_ms} 毫秒内导出 {count} 个文件！"),
         UiLang::ZhHant => format!("已在 {elapsed_ms} 毫秒內匯出 {count} 個檔案！"),
         UiLang::Ja => format!("{count} 件のファイルを {elapsed_ms} ms で書き出しました！"),
         UiLang::Ko => format!("{elapsed_ms}ms 만에 파일 {count}개를 내보냈습니다!"),
         UiLang::Es => format!("¡{count} archivos exportados en {elapsed_ms} ms!"),
+        UiLang::Pt => format!("{count} arquivos exportados em {elapsed_ms} ms!"),
         UiLang::Fr => format!("{count} fichiers exportés en {elapsed_ms} ms !"),
         UiLang::De => format!("{count} Dateien in {elapsed_ms} ms exportiert!"),
-        UiLang::Pt => format!("{count} arquivos exportados em {elapsed_ms} ms!"),
+        UiLang::It => format!("{count} file esportati in {elapsed_ms} ms!"),
+        UiLang::Ru => format!("Экспортировано файлов: {count} за {elapsed_ms} мс!"),
+        UiLang::Ar => format!("تم تصدير {count} ملفاً خلال {elapsed_ms} مللي ثانية!"),
+        UiLang::Hi => format!("{elapsed_ms} ms में {count} फ़ाइलें निर्यात हो गईं!"),
+        UiLang::Vi => format!("Đã xuất xong {count} file trong {elapsed_ms} ms!"),
         UiLang::Id => format!("Berhasil mengekspor {count} file dalam {elapsed_ms} md!"),
         UiLang::Th => format!("ส่งออก {count} ไฟล์เสร็จสิ้นใน {elapsed_ms} มิลลิวินาที!"),
+        UiLang::Tr => format!("{count} dosya {elapsed_ms} ms içinde dışa aktarıldı!"),
+        UiLang::Nl => format!("{count} bestanden geëxporteerd in {elapsed_ms} ms!"),
+        UiLang::Pl => format!("Wyeksportowano {count} plików w {elapsed_ms} ms!"),
+        UiLang::Ms => format!("{count} fail berjaya dieksport dalam {elapsed_ms} ms!"),
     }
 }
 

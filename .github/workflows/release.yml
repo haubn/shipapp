@@ -7,10 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: "macOS runner label (switch if a GitHub pool is congested)"
+        description: "macOS runner label (Intel pools avoid ARM64 capacity queues)"
         type: choice
-        default: macos-15
+        default: macos-15-intel
         options:
+          - macos-15-intel
+          - macos-26-intel
           - macos-15
           - macos-26
           - macos-latest
@@ -32,7 +34,7 @@ jobs:
       matrix:
         include:
           - name: macOS (ARM64 + Intel)
-            os: ${{ inputs.macos_runner || 'macos-15' }}
+            os: ${{ inputs.macos_runner || 'macos-15-intel' }}
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             cache_key: release-macos
           - name: Windows x64
@@ -97,7 +99,7 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.cache_key }}
+          key: ${{ matrix.cache_key }}-${{ runner.arch }}
 
       - name: Build release binaries (macOS ARM64 + Intel)
         if: runner.os == 'macOS'
@@ -106,14 +108,16 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           set -euo pipefail
-          cargo build --release --locked --target aarch64-apple-darwin -p shipapp-app
-          cargo build --release --locked --target x86_64-apple-darwin -p shipapp-app
+          cargo build --release --locked --target aarch64-apple-darwin -p shipapp-app -p shipapp-mcp
+          cargo build --release --locked --target x86_64-apple-darwin -p shipapp-app -p shipapp-mcp
           lipo -archs target/aarch64-apple-darwin/release/shipapp | grep -qw arm64
           lipo -archs target/x86_64-apple-darwin/release/shipapp | grep -qw x86_64
+          lipo -archs target/aarch64-apple-darwin/release/shipapp-mcp | grep -qw arm64
+          lipo -archs target/x86_64-apple-darwin/release/shipapp-mcp | grep -qw x86_64
 
       - name: Build release binary (Linux / Windows)
         if: runner.os != 'macOS'
-        run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app
+        run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app -p shipapp-mcp
 
       - name: Package macOS app bundles (ARM64 + Intel)
         if: runner.os == 'macOS'
@@ -134,6 +138,8 @@ jobs:
             mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
             cp "target/${TARGET}/release/shipapp" "${APP_DIR}/Contents/MacOS/shipapp"
             chmod +x "${APP_DIR}/Contents/MacOS/shipapp"
+            cp "target/${TARGET}/release/shipapp-mcp" "${STAGE}/shipapp-mcp"
+            chmod +x "${STAGE}/shipapp-mcp"
             cat > "${APP_DIR}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -161,7 +167,7 @@ jobs:
           </plist>
           EOF
             cp README.md "${STAGE}/README.md"
-            tar -czf "dist/${ASSET}.tar.gz" -C "${STAGE}" ShipApp.app README.md
+            tar -czf "dist/${ASSET}.tar.gz" -C "${STAGE}" ShipApp.app shipapp-mcp README.md
             rm -rf "${STAGE}"
           done
 
@@ -177,6 +183,8 @@ jobs:
           mkdir -p "$STAGE"
           cp "target/${{ matrix.target }}/release/shipapp" "$STAGE/shipapp"
           chmod +x "$STAGE/shipapp"
+          cp "target/${{ matrix.target }}/release/shipapp-mcp" "$STAGE/shipapp-mcp"
+          chmod +x "$STAGE/shipapp-mcp"
           cp README.md "$STAGE/README.md"
           tar -czf "dist/${ASSET}.tar.gz" -C dist "$ASSET"
 
@@ -190,6 +198,7 @@ jobs:
           if (Test-Path dist) { Remove-Item -Recurse -Force dist }
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/shipapp.exe" "$stage/shipapp.exe"
+          Copy-Item "target/${{ matrix.target }}/release/shipapp-mcp.exe" "$stage/shipapp-mcp.exe"
           Copy-Item "README.md" "$stage/README.md"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/$env:ASSET.zip" -Force
 

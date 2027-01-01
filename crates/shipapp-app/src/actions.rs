@@ -32,6 +32,7 @@ gpui_kit::actions!(
         TabFeatureGraphicAction,
         TabAppIconAction,
         TabExportAction,
+        TabAiStudioAction,
         ZoomInAction,
         ZoomOutAction,
         ZoomResetAction,
@@ -57,6 +58,7 @@ pub fn build_keybindings() -> Vec<KeyBinding> {
         KeyBinding::new(primary!("2"), TabFeatureGraphicAction, ctx),
         KeyBinding::new(primary!("3"), TabAppIconAction, ctx),
         KeyBinding::new(primary!("4"), TabExportAction, ctx),
+        KeyBinding::new(primary!("5"), TabAiStudioAction, ctx),
         KeyBinding::new(primary!("="), ZoomInAction, ctx),
         KeyBinding::new(primary!("-"), ZoomOutAction, ctx),
         KeyBinding::new(primary!("0"), ZoomResetAction, ctx),
@@ -73,6 +75,6 @@ mod tests {
 
     #[test]
     fn all_keybindings_parse_without_panic() {
-        assert_eq!(build_keybindings().len(), 16);
+        assert_eq!(build_keybindings().len(), 17);
     }
 }

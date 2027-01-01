@@ -24,15 +24,18 @@ use std::time::Duration;
 
 use crate::actions::{
     AddSlideAction, DuplicateSlideAction, ExportAction, NewAction, NextSlideAction, OpenAction,
-    PrevSlideAction, RedoAction, SaveAction, SaveAsAction, TabAppIconAction, TabExportAction,
-    TabFeatureGraphicAction, TabScreenshotsAction, ToggleLangAction, ToggleStorefrontAction,
-    ToggleThemeAction, UndoAction, ZoomInAction, ZoomOutAction, ZoomResetAction,
+    PrevSlideAction, RedoAction, SaveAction, SaveAsAction, TabAiStudioAction, TabAppIconAction,
+    TabExportAction, TabFeatureGraphicAction, TabScreenshotsAction, ToggleLangAction,
+    ToggleStorefrontAction, ToggleThemeAction, UndoAction, ZoomInAction, ZoomOutAction,
+    ZoomResetAction,
 };
 use crate::history::UndoHistory;
 use crate::preview::pixmap_to_render_image;
 use crate::ui::drag::{CanvasDragTarget, DraggedCanvasTarget, OverlayPreset, snap_axis};
 use crate::ui::helpers::{hex_to_hsla, hsla_to_hex};
+use shipapp_ai::{AiClient, AiConfig, AiProviderKind, ImageTargetKind};
 
+pub mod ai_view;
 pub mod drag;
 pub mod export_view;
 pub mod feature_graphic_view;
@@ -50,6 +53,7 @@ pub enum ActiveTab {
     FeatureGraphic,
     AppIcon,
     Export,
+    AiStudio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +158,20 @@ pub struct ShipAppView {
     pub last_export_summary: Option<ExportSummary>,
     pub export_error: Option<String>,
 
+    // AI Studio state
+    pub ai_config: AiConfig,
+    pub ai_busy: bool,
+    pub ai_busy_label: String,
+    pub ai_status_message: Option<String>,
+    pub ai_error: Option<String>,
+    pub ai_last_output: Option<String>,
+    pub ai_tone: String,
+    pub ai_design_tone_pref: Option<bool>,
+    pub ai_image_target: usize,
+    pub ai_translate_pack: usize,
+    pub ai_pack_with_images: bool,
+    pub ai_image_locale_only: bool,
+
     // Guard against recursive programmatic updates
     pub syncing_inputs: bool,
     _subscriptions: Vec<Subscription>,
@@ -173,6 +191,13 @@ pub struct ShipAppView {
     pub custom_template_name_input: Entity<InputState>,
     pub overlay_text_input: Entity<InputState>,
     pub overlay_subtext_input: Entity<InputState>,
+    pub ai_api_key_input: Entity<InputState>,
+    pub ai_base_url_input: Entity<InputState>,
+    pub ai_model_input: Entity<InputState>,
+    pub ai_image_api_key_input: Entity<InputState>,
+    pub ai_image_model_input: Entity<InputState>,
+    pub ai_app_desc_input: Entity<TextareaState>,
+    pub ai_image_prompt_input: Entity<TextareaState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -210,10 +235,19 @@ impl Focusable for ShipAppView {
 
 impl ShipAppView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let project = ShipProject::demo_project();
+        let project = std::env::var("SHIPAPP_STORE_LOCALE")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|loc| ShipProject::demo_project_for_locale(&loc))
+            .unwrap_or_else(ShipProject::demo_project);
         let validation = validate_project(&project, None);
         let engine = Arc::new(Mutex::new(RenderEngine::new()));
         let focus_handle = cx.focus_handle();
+        let initial_lang = std::env::var("SHIPAPP_UI_LANG")
+            .ok()
+            .and_then(|v| UiLang::from_code(&v))
+            .unwrap_or_else(load_ui_lang);
 
         let mk_input = |window: &mut Window, cx: &mut Context<Self>, placeholder: &str| {
             let ph = placeholder.to_string();
@@ -229,18 +263,96 @@ impl ShipAppView {
 
         let app_name_input = mk_input(window, cx, "ShipApp");
         let bundle_id_input = mk_input(window, cx, "com.example.app");
-        let slide_badge_input = mk_input(window, cx, "RA MẮT 2026");
-        let slide_headline_input = mk_textarea(window, cx, "Tiêu đề nổi bật…", 2);
-        let slide_subtitle_input = mk_textarea(window, cx, "Mô tả ngắn gọn tính năng…", 2);
-        let fg_badge_input = mk_input(window, cx, "NĂNG SUẤT");
-        let fg_headline_input = mk_textarea(window, cx, "Tiêu đề banner…", 2);
-        let fg_tagline_input = mk_textarea(window, cx, "Thông điệp ngắn…", 2);
+        let slide_badge_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("RA MẮT 2026", "NEW IN 2026"),
+        );
+        let slide_headline_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Tiêu đề nổi bật…", "Catchy headline…"),
+            2,
+        );
+        let slide_subtitle_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Mô tả ngắn gọn tính năng…", "Short feature description…"),
+            2,
+        );
+        let fg_badge_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("NĂNG SUẤT", "PRODUCTIVITY"),
+        );
+        let fg_headline_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Tiêu đề banner…", "Banner headline…"),
+            2,
+        );
+        let fg_tagline_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Thông điệp ngắn…", "Short tagline…"),
+            2,
+        );
         let new_locale_input = mk_input(window, cx, "pt-BR, th, id…");
         let output_dir_input = mk_input(window, cx, "./dist/store_assets");
-        let template_search_input = mk_input(window, cx, "Tìm mẫu (vd: fintech, tím, sáng)…");
-        let custom_template_name_input = mk_input(window, cx, "Tên mẫu của bạn…");
-        let overlay_text_input = mk_input(window, cx, "Nội dung nhãn / giá trị…");
-        let overlay_subtext_input = mk_input(window, cx, "Nhãn phụ…");
+        let template_search_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick(
+                "Tìm mẫu (vd: fintech, tím, sáng)…",
+                "Search templates (e.g. fintech, dark, light)…",
+            ),
+        );
+        let custom_template_name_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("Tên mẫu của bạn…", "Your preset name…"),
+        );
+        let overlay_text_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("Nội dung nhãn / giá trị…", "Badge text / value…"),
+        );
+        let overlay_subtext_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("Nhãn phụ…", "Sub-label…"),
+        );
+        let ai_config = AiConfig::load();
+        let ai_api_key_input = mk_input(window, cx, "sk-… / AIza… / sk-ant-…");
+        let ai_base_url_input = mk_input(window, cx, ai_config.provider.default_base_url());
+        let ai_model_input = mk_input(window, cx, ai_config.provider.default_model());
+        let ai_image_api_key_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick(
+                "Khóa riêng cho tạo ảnh (tùy chọn)…",
+                "Optional image provider API key…",
+            ),
+        );
+        let ai_image_model_input = mk_input(window, cx, "gpt-image-1 / imagen-3.0-generate-002");
+        let ai_app_desc_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick(
+                "Mô tả tính năng chính, đối tượng người dùng, điểm nổi bật…",
+                "Describe core features, target audience, and key benefits…",
+            ),
+            4,
+        );
+        let ai_image_prompt_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick(
+                "Ví dụ: Nền tím xanh trừu tượng tối giản, ánh sáng dịu…",
+                "e.g. Abstract minimal violet-blue gradient glow, smooth glass waves…",
+            ),
+            2,
+        );
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -730,21 +842,56 @@ impl ShipAppView {
             }
         }));
 
+        subscriptions.push(sub_input(&ai_api_key_input, cx, |this, val, _| {
+            this.ai_config.api_key = val;
+        }));
+        subscriptions.push(sub_input(&ai_base_url_input, cx, |this, val, _| {
+            this.ai_config.base_url = val;
+        }));
+        subscriptions.push(sub_input(&ai_model_input, cx, |this, val, _| {
+            this.ai_config.model = val;
+        }));
+        subscriptions.push(sub_input(&ai_image_api_key_input, cx, |this, val, _| {
+            let trimmed = val.trim().to_string();
+            this.ai_config.image_api_key = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            };
+        }));
+        subscriptions.push(sub_input(&ai_image_model_input, cx, |this, val, _| {
+            this.ai_config.image_model = val;
+        }));
+
         let built_in = built_in_templates();
         let user_tpls = load_user_templates();
+
+        let (initial_tab, initial_stage) = match std::env::var("SHIPAPP_INITIAL_VIEW")
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("templates") => (ActiveTab::Screenshots, StageMode::TemplateGallery),
+            Some("storefront") => (ActiveTab::Screenshots, StageMode::StorefrontAppStore),
+            Some("feature") => (ActiveTab::FeatureGraphic, StageMode::Editor),
+            Some("icon") => (ActiveTab::AppIcon, StageMode::Editor),
+            Some("export") => (ActiveTab::Export, StageMode::Editor),
+            Some("ai") => (ActiveTab::AiStudio, StageMode::Editor),
+            _ => (ActiveTab::Screenshots, StageMode::Editor),
+        };
 
         let mut view = Self {
             focus_handle,
             project,
             project_path: None,
             dirty: false,
-            ui_lang: load_ui_lang(),
+            ui_lang: initial_lang,
             dark_mode: true,
-            active_tab: ActiveTab::Screenshots,
+            active_tab: initial_tab,
             left_rail_tab: LeftRailTab::Slides,
             screenshot_inspector_tab: ScreenshotInspectorTab::Content,
             fg_inspector_tab: FgInspectorTab::Content,
-            stage_mode: StageMode::Editor,
+            stage_mode: initial_stage,
             canvas_zoom: None,
             validation_filter: ValidationFilter::All,
             selected_slide: 0,
@@ -778,6 +925,18 @@ impl ShipAppView {
             export_progress_shared: Arc::new(Mutex::new(None)),
             last_export_summary: None,
             export_error: None,
+            ai_config,
+            ai_busy: false,
+            ai_busy_label: String::new(),
+            ai_status_message: None,
+            ai_error: None,
+            ai_last_output: None,
+            ai_tone: "Professional".to_string(),
+            ai_design_tone_pref: None,
+            ai_image_target: 0,
+            ai_translate_pack: 1,
+            ai_pack_with_images: false,
+            ai_image_locale_only: false,
             syncing_inputs: false,
             _subscriptions: subscriptions,
             app_name_input,
@@ -794,6 +953,13 @@ impl ShipAppView {
             custom_template_name_input,
             overlay_text_input,
             overlay_subtext_input,
+            ai_api_key_input,
+            ai_base_url_input,
+            ai_model_input,
+            ai_image_api_key_input,
+            ai_image_model_input,
+            ai_app_desc_input,
+            ai_image_prompt_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -820,6 +986,7 @@ impl ShipAppView {
         };
 
         view.sync_controls_from_model(window, cx);
+        view.sync_ai_inputs(window, cx);
         view.schedule_render_all(cx);
         window.focus(&view.focus_handle, cx);
         view
@@ -1738,9 +1905,59 @@ impl ShipAppView {
         }
     }
 
-    pub fn set_ui_lang(&mut self, lang: UiLang, cx: &mut Context<Self>) {
+    pub fn sync_placeholders_for_lang(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lang = self.ui_lang;
+        self.slide_badge_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("RA MẮT 2026", "NEW IN 2026"), window, cx);
+        });
+        self.slide_headline_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("Tiêu đề nổi bật…", "Catchy headline…"), window, cx);
+        });
+        self.slide_subtitle_input.update(cx, |s, cx| {
+            s.set_placeholder(
+                lang.pick("Mô tả ngắn gọn tính năng…", "Short feature description…"),
+                window,
+                cx,
+            );
+        });
+        self.fg_badge_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("NĂNG SUẤT", "PRODUCTIVITY"), window, cx);
+        });
+        self.fg_headline_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("Tiêu đề banner…", "Banner headline…"), window, cx);
+        });
+        self.fg_tagline_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("Thông điệp ngắn…", "Short tagline…"), window, cx);
+        });
+        self.template_search_input.update(cx, |s, cx| {
+            s.set_placeholder(
+                lang.pick(
+                    "Tìm mẫu (vd: fintech, tím, sáng)…",
+                    "Search templates (e.g. fintech, dark, light)…",
+                ),
+                window,
+                cx,
+            );
+        });
+        self.custom_template_name_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("Tên mẫu của bạn…", "Your preset name…"), window, cx);
+        });
+        self.overlay_text_input.update(cx, |s, cx| {
+            s.set_placeholder(
+                lang.pick("Nội dung nhãn / giá trị…", "Badge text / value…"),
+                window,
+                cx,
+            );
+        });
+        self.overlay_subtext_input.update(cx, |s, cx| {
+            s.set_placeholder(lang.pick("Nhãn phụ…", "Sub-label…"), window, cx);
+        });
+    }
+
+    pub fn set_ui_lang(&mut self, lang: UiLang, window: &mut Window, cx: &mut Context<Self>) {
         if self.ui_lang != lang {
             self.ui_lang = lang;
+            self.sync_placeholders_for_lang(window, cx);
             let _ = save_ui_lang(lang);
             cx.notify();
         }
@@ -2345,6 +2562,544 @@ impl ShipAppView {
                 .child(self.ui_lang.pick("Đang dựng xem trước…", "Rendering preview…"))
         }
     }
+    pub fn sync_ai_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.syncing_inputs = true;
+        self.ai_api_key_input
+            .update(cx, |s, cx| s.set_value(self.ai_config.api_key.clone(), window, cx));
+        self.ai_base_url_input
+            .update(cx, |s, cx| s.set_value(self.ai_config.base_url.clone(), window, cx));
+        self.ai_model_input
+            .update(cx, |s, cx| s.set_value(self.ai_config.model.clone(), window, cx));
+        self.ai_image_api_key_input.update(cx, |s, cx| {
+            s.set_value(
+                self.ai_config.image_api_key.clone().unwrap_or_default(),
+                window,
+                cx,
+            )
+        });
+        self.ai_image_model_input.update(cx, |s, cx| {
+            s.set_value(self.ai_config.effective_image_model(), window, cx)
+        });
+        self.syncing_inputs = false;
+    }
+
+    pub fn set_ai_provider(
+        &mut self,
+        provider: AiProviderKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_config.provider = provider;
+        self.ai_config.base_url = provider.default_base_url().to_string();
+        self.ai_config.model = provider.default_model().to_string();
+        if self.ai_config.image_provider.is_none() {
+            self.ai_config.image_model = provider.default_image_model().to_string();
+        }
+        self.ai_error = None;
+        self.sync_ai_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn set_ai_image_provider(
+        &mut self,
+        opt: Option<AiProviderKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ai_config.image_provider = opt;
+        let eff = self.ai_config.effective_image_provider();
+        self.ai_config.image_model = eff.default_image_model().to_string();
+        self.sync_ai_inputs(window, cx);
+        cx.notify();
+    }
+
+    pub fn save_ai_settings(&mut self, cx: &mut Context<Self>) {
+        self.ai_config.normalize();
+        match shipapp_ai::save_ai_config(&self.ai_config) {
+            Ok(path) => {
+                self.ai_error = None;
+                self.ai_status_message = Some(format!("Saved AI config to {}", path.display()));
+            }
+            Err(err) => {
+                self.ai_status_message = None;
+                self.ai_error = Some(err.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn test_ai_connection(&mut self, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let cfg = self.ai_config.clone();
+        self.ai_busy = true;
+        self.ai_busy_label = "Testing…".to_string();
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(client.test_connection())
+        });
+        cx.spawn(async move |this, cx| {
+            let res = task.await;
+            let _ = this.update(cx, |view, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(msg) => {
+                        view.ai_status_message = Some(msg.clone());
+                        view.ai_last_output = Some(msg);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn ai_app_description(&self, cx: &App) -> String {
+        let raw = self.ai_app_desc_input.read(cx).value().to_string();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            format!("{} — cross-platform mobile app", self.project.app_name)
+        } else {
+            trimmed.to_string()
+        }
+    }
+
+    pub fn run_ai_aso_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let cfg = self.ai_config.clone();
+        let locale = self.project.active_locale.clone();
+        let req = shipapp_ai::AsoCopyRequest {
+            app_name: self.project.app_name.clone(),
+            app_description: self.ai_app_description(cx),
+            locale: locale.clone(),
+            slide_count: self.project.slides.len(),
+            tone: self.ai_tone.clone(),
+            keywords_hint: None,
+        };
+        self.ai_busy = true;
+        self.ai_busy_label = "Generating ASO…".to_string();
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(shipapp_ai::generate_aso_copy(&client, &req))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(copy) => {
+                        view.record_undo();
+                        shipapp_ai::apply_aso_copy_to_project(&mut view.project, &locale, &copy);
+                        view.ai_status_message = Some(format!(
+                            "Applied ASO copy for {} slides + Feature Graphic ({locale}).",
+                            copy.slides.len()
+                        ));
+                        view.ai_last_output = serde_json::to_string_pretty(&copy).ok();
+                        view.sync_controls_from_model(window, cx);
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_ai_translate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let selector = match self.ai_translate_pack {
+            0 => "project",
+            1 => "global_top5",
+            2 => "americas",
+            3 => "europe",
+            4 => "east_asia",
+            5 => "sea",
+            _ => "all_32",
+        };
+        let targets = shipapp_ai::expand_locale_selector(selector, &self.project);
+        let source = self.project.active_locale.clone();
+        let project_snap = self.project.clone();
+        let cfg = self.ai_config.clone();
+
+        self.ai_busy = true;
+        self.ai_busy_label = format!("Translating ({})…", targets.len());
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(shipapp_ai::translate_project_locales(
+                &client,
+                &project_snap,
+                &source,
+                &targets,
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(tr) => {
+                        view.record_undo();
+                        let count =
+                            shipapp_ai::apply_translations_to_project(&mut view.project, &tr, true);
+                        let keys: Vec<String> = tr.translations.keys().cloned().collect();
+                        view.ai_status_message = Some(format!(
+                            "Translated and applied {count} locales: {}",
+                            keys.join(", ")
+                        ));
+                        view.ai_last_output = serde_json::to_string_pretty(&tr).ok();
+                        view.sync_controls_from_model(window, cx);
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_ai_seo_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let with_images = self.ai_pack_with_images && self.ai_config.is_image_ready();
+        let selector = match self.ai_translate_pack {
+            0 => "project",
+            1 => "global_top5",
+            2 => "americas",
+            3 => "europe",
+            4 => "east_asia",
+            5 => "sea",
+            _ => "all_32",
+        };
+        let targets = shipapp_ai::expand_locale_selector(selector, &self.project);
+        let proj_dir = self.project_dir();
+        let assets_root = proj_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(&self.project.export.output_dir));
+        let req = shipapp_ai::LocalizedPackRequest {
+            app_name: self.project.app_name.clone(),
+            app_description: self.ai_app_description(cx),
+            locales: targets.clone(),
+            slide_count: self.project.slides.len(),
+            tone: self.ai_tone.clone(),
+            keywords_hint: None,
+            whats_new_hint: None,
+            generate_images: with_images,
+            image_style_hint: None,
+            image_targets: vec!["slide_bg".into(), "feature_bg".into()],
+            slide_indices: vec![0],
+            apply_slide_bg_to_all_slides: true,
+        };
+        let cfg = self.ai_config.clone();
+
+        self.ai_busy = true;
+        self.ai_busy_label = if with_images {
+            format!("SEO Pack + Img ({})…", targets.len())
+        } else {
+            format!("SEO Pack ({})…", targets.len())
+        };
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(shipapp_ai::generate_localized_store_pack(
+                &client,
+                &req,
+                Some(&assets_root),
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(pack) => {
+                        view.record_undo();
+                        let pdir = view.project_dir();
+                        let count = shipapp_ai::apply_localized_pack_to_project(
+                            &mut view.project,
+                            &pack,
+                            pdir.as_deref(),
+                            true,
+                        );
+                        let img_count: usize = pack
+                            .locales
+                            .values()
+                            .map(|e| {
+                                e.generated_images.slide_backgrounds.len()
+                                    + usize::from(e.generated_images.feature_background.is_some())
+                            })
+                            .sum();
+                        if img_count > 0
+                            && let Ok(mut eng) = view.engine.lock()
+                        {
+                            eng.clear_image_cache();
+                        }
+                        let keys: Vec<String> = pack.locales.keys().cloned().collect();
+                        view.ai_status_message = Some(format!(
+                            "Applied SEO pack for {count} locale(s) ({img_count} AI images): {}",
+                            keys.join(", ")
+                        ));
+                        view.ai_last_output = serde_json::to_string_pretty(&pack).ok();
+                        view.sync_controls_from_model(window, cx);
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_ai_suggest_design(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let cfg = self.ai_config.clone();
+        let templates = self.built_in_templates.clone();
+        let req = shipapp_ai::DesignSuggestRequest {
+            app_name: self.project.app_name.clone(),
+            app_description: self.ai_app_description(cx),
+            slide_count: self.project.slides.len(),
+            prefer_dark: self.ai_design_tone_pref,
+        };
+        self.ai_busy = true;
+        self.ai_busy_label = "Designing…".to_string();
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(shipapp_ai::suggest_design_plan(
+                &client, &req, &templates,
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(suggestion) => {
+                        view.record_undo();
+                        let tpls = view.built_in_templates.clone();
+                        let tid = shipapp_ai::apply_design_suggestion_to_project(
+                            &mut view.project,
+                            &suggestion,
+                            &tpls,
+                        );
+                        view.ai_status_message = Some(format!(
+                            "Applied AI design (template: {tid}). {}",
+                            suggestion.rationale
+                        ));
+                        view.ai_last_output = serde_json::to_string_pretty(&suggestion).ok();
+                        view.sync_controls_from_model(window, cx);
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_ai_generate_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ai_busy {
+            return;
+        }
+        self.ai_config.normalize();
+        let cfg = self.ai_config.clone();
+        let prompt = self.ai_image_prompt_input.read(cx).value().to_string();
+        if prompt.trim().is_empty() {
+            self.ai_error = Some("Enter an image prompt first.".to_string());
+            cx.notify();
+            return;
+        }
+        let target_kind = match self.ai_image_target {
+            0 => ImageTargetKind::SlideBackground,
+            1 => ImageTargetKind::FeatureGraphicBackground,
+            _ => ImageTargetKind::AppIcon,
+        };
+        let slide_idx = self.selected_slide;
+        let locale_only = self.ai_image_locale_only;
+        let active_loc = self.project.active_locale.clone();
+        let base_dir = self
+            .project_dir()
+            .unwrap_or_else(|| PathBuf::from(&self.project.export.output_dir));
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let out_path = if locale_only && !matches!(target_kind, ImageTargetKind::AppIcon) {
+            base_dir
+                .join("ai_assets")
+                .join(&active_loc)
+                .join(format!("{}_{ts}.png", target_kind.code()))
+        } else {
+            base_dir
+                .join("ai_assets")
+                .join(format!("{}_{ts}.png", target_kind.code()))
+        };
+
+        self.ai_busy = true;
+        self.ai_busy_label = "Generating image…".to_string();
+        self.ai_error = None;
+        self.ai_status_message = None;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let client = AiClient::new(cfg);
+            shipapp_ai::block_on(shipapp_ai::generate_store_image(
+                &client,
+                target_kind,
+                &prompt,
+                &out_path,
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let res = task.await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.ai_busy = false;
+                match res {
+                    Ok(gen_file) => {
+                        view.record_undo();
+                        let stored = make_relative_if_possible(
+                            std::path::Path::new(&gen_file.path),
+                            view.project_dir().as_deref(),
+                        );
+                        match target_kind {
+                            ImageTargetKind::SlideBackground => {
+                                if let Some(s) = view.project.slides.get_mut(slide_idx) {
+                                    if locale_only {
+                                        s.localized_background_images
+                                            .insert(active_loc.clone(), stored);
+                                    } else {
+                                        s.background_image_path = Some(stored);
+                                    }
+                                }
+                            }
+                            ImageTargetKind::FeatureGraphicBackground => {
+                                if locale_only {
+                                    view.project
+                                        .feature_graphic
+                                        .localized_background_images
+                                        .insert(active_loc.clone(), stored);
+                                } else {
+                                    view.project.feature_graphic.background_image_path =
+                                        Some(stored);
+                                }
+                            }
+                            ImageTargetKind::AppIcon => {
+                                view.project.icon.source_path = Some(stored);
+                            }
+                        }
+                        if let Ok(mut eng) = view.engine.lock() {
+                            eng.clear_image_cache();
+                        }
+                        let scope_tag = if locale_only
+                            && !matches!(target_kind, ImageTargetKind::AppIcon)
+                        {
+                            format!(" [{active_loc}]")
+                        } else {
+                            String::new()
+                        };
+                        view.ai_status_message = Some(format!(
+                            "Generated {}{scope_tag} ({} KB) → {}",
+                            gen_file.target,
+                            gen_file.bytes / 1024,
+                            gen_file.path
+                        ));
+                        view.ai_last_output = serde_json::to_string_pretty(&gen_file).ok();
+                        view.sync_controls_from_model(window, cx);
+                        view.mark_dirty(cx);
+                        view.schedule_render_all(cx);
+                    }
+                    Err(err) => {
+                        view.ai_error = Some(err.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn clear_ai_background_for_target(&mut self, cx: &mut Context<Self>) {
+        self.record_undo();
+        let loc = self.project.active_locale.clone();
+        match self.ai_image_target {
+            0 => {
+                if let Some(s) = self.project.slides.get_mut(self.selected_slide)
+                    && s.localized_background_images.remove(&loc).is_none()
+                {
+                    s.background_image_path = None;
+                }
+            }
+            1 => {
+                if self
+                    .project
+                    .feature_graphic
+                    .localized_background_images
+                    .remove(&loc)
+                    .is_none()
+                {
+                    self.project.feature_graphic.background_image_path = None;
+                }
+            }
+            _ => {
+                self.project.icon.source_path = None;
+            }
+        }
+        if let Ok(mut eng) = self.engine.lock() {
+            eng.clear_image_cache();
+        }
+        self.ai_status_message = Some("Cleared AI background image.".to_string());
+        self.mark_dirty(cx);
+        self.schedule_render_all(cx);
+    }
 }
 
 impl Render for ShipAppView {
@@ -2362,6 +3117,7 @@ impl Render for ShipAppView {
             }
             ActiveTab::AppIcon => icon_view::render_icon_view(self, cx).into_any_element(),
             ActiveTab::Export => export_view::render_export_view(self, cx).into_any_element(),
+            ActiveTab::AiStudio => ai_view::render_ai_view(self, cx).into_any_element(),
         };
 
         div()
@@ -2430,6 +3186,10 @@ impl Render for ShipAppView {
                 this.refresh_validation(cx);
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &TabAiStudioAction, _, cx| {
+                this.active_tab = ActiveTab::AiStudio;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &ZoomInAction, _, cx| {
                 this.zoom_in(cx);
             }))
@@ -2452,8 +3212,8 @@ impl Render for ShipAppView {
             .on_action(cx.listener(|this, _: &ToggleThemeAction, window, cx| {
                 this.toggle_theme(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleLangAction, _, cx| {
-                this.set_ui_lang(this.ui_lang.next(), cx);
+            .on_action(cx.listener(|this, _: &ToggleLangAction, window, cx| {
+                this.set_ui_lang(this.ui_lang.next(), window, cx);
             }))
             .on_drop(cx.listener(|this, _: &DraggedCanvasTarget, window, cx| {
                 this.finish_canvas_drag(window, cx);

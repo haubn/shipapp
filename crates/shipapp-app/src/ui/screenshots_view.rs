@@ -1766,6 +1766,92 @@ fn render_right_inspector(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                             tr(lang, TextKey::LabelBgMode),
                             cx,
                         ))
+                        .when(
+                            slide
+                                .localized_background_images
+                                .get(&view.project.active_locale)
+                                .is_some_and(|s| !s.trim().is_empty())
+                                || slide.background_image_path.is_some(),
+                            |card| {
+                                let is_loc_bg = slide
+                                    .localized_background_images
+                                    .get(&view.project.active_locale)
+                                    .is_some_and(|s| !s.trim().is_empty());
+                                let active_loc = view.project.active_locale.clone();
+                                card.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(rgba(0x7c3aed66))
+                                        .bg(rgba(0x7c3aed1a))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(ui_icon(
+                                                    "icons/sparkles.svg",
+                                                    12.0,
+                                                    rgb(0xc4b5fd).into(),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(rgb(0xc4b5fd))
+                                                        .child(if is_loc_bg {
+                                                            format!(
+                                                                "{} ({active_loc})",
+                                                                lang.pick(
+                                                                    "Đã bật nền AI",
+                                                                    "AI Background Active"
+                                                                )
+                                                            )
+                                                        } else {
+                                                            lang.pick(
+                                                                "Đã bật nền AI",
+                                                                "AI Background Active",
+                                                            )
+                                                            .to_string()
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("clear-slide-ai-bg")
+                                                .cursor_pointer()
+                                                .text_size(px(11.0))
+                                                .text_color(rgb(0xfca5a5))
+                                                .child(lang.pick("Xóa", "Clear"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.record_undo();
+                                                    let loc = this.project.active_locale.clone();
+                                                    if let Some(s) = this
+                                                        .project
+                                                        .slides
+                                                        .get_mut(this.selected_slide)
+                                                    {
+                                                        if s.localized_background_images
+                                                            .remove(&loc)
+                                                            .is_none()
+                                                        {
+                                                            s.background_image_path = None;
+                                                        }
+                                                        if let Ok(mut eng) = this.engine.lock() {
+                                                            eng.clear_image_cache();
+                                                        }
+                                                        this.mark_dirty(cx);
+                                                        this.schedule_render_all(cx);
+                                                    }
+                                                })),
+                                        ),
+                                )
+                            },
+                        )
                         .child(
                             div()
                                 .flex()

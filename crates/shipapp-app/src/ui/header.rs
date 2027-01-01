@@ -111,6 +111,28 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                 this.refresh_validation(cx);
                 cx.notify();
             })),
+        )
+        .child(
+            seg_item(
+                "nav-ai",
+                Some("icons/sparkles.svg"),
+                lang.pick("AI Studio", "AI Studio"),
+                view.active_tab == ActiveTab::AiStudio,
+                dark,
+                cx,
+            )
+            .when(view.ai_config.is_ready(), |d| {
+                d.child(
+                    div()
+                        .size(px(6.0))
+                        .rounded_full()
+                        .bg(rgb(0x10b981)),
+                )
+            })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_tab = ActiveTab::AiStudio;
+                cx.notify();
+            })),
         );
 
     let active_locale = view.project.active_locale.clone();
@@ -294,8 +316,8 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                         })
                         .child(ui_icon("icons/globe.svg", 12.0, accent_violet_text(dark)))
                         .child(lang.pick(
-                            "Quản lý 25+ ngôn ngữ Store…",
-                            "Manage 25+ Store Locales…",
+                            "Quản lý 30+ ngôn ngữ Store…",
+                            "Manage 30+ Store Locales…",
                         )),
                 )
         });
@@ -332,14 +354,14 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
 
                 div()
                     .id(format!("pop-ui-lang-{}", opt.code()))
-                    .w(px(138.0))
+                    .w(px(132.0))
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_1()
                     .px_2()
-                    .py_1p5()
+                    .py_1()
                     .rounded_md()
                     .border_1()
                     .border_color(if is_cur {
@@ -355,7 +377,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                     .hover(|s| s.bg(sec_bg.opacity(0.6)))
                     .on_click(move |_, window, cx| {
                         view_sel.update(cx, |this, cx| {
-                            this.set_ui_lang(opt, cx);
+                            this.set_ui_lang(opt, window, cx);
                         });
                         let _ = pop_sel.update(cx, |st, cx| st.dismiss(window, cx));
                     })
@@ -388,7 +410,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
             });
 
             div()
-                .w(px(292.0))
+                .w(px(428.0))
                 .flex()
                 .flex_col()
                 .gap_2()
@@ -504,7 +526,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
         )
         // Center: Segmented Studio Nav
         .child(nav)
-        // Right: Locale popover, File icons, 12-Language UI popover, Theme, Export
+        // Right: Locale popover, File icons, 20-Language UI popover, Theme, Export
         .child(
             div()
                 .flex()
