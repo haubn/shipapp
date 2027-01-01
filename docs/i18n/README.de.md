@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — App-Store- & Google-Play-Studio auf Basis von GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & Release)
 
-Zwei automatisierte Workflows erstellen Builds für **macOS (ARM64 & Intel)**, **Windows (x64)** und **Linux (x64)** auf **3 Runnern**:
+Zwei automatisierte Workflows erstellen Builds für **macOS (ARM64 & Intel)**, **Windows (x64)** und **Linux (x64)** auf **4 parallelen Runnern**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: Läuft bei Pushes auf `main`, bei Pull Requests und über `workflow_dispatch`.
   - `lint-and-test`: führt `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` und `cargo test -p shipapp-app --locked` aus.

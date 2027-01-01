@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — GPUI Tabanlı App Store ve Google Play Stüdyosu
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI ve Sürüm)
 
-İki otomatik iş akışı, **3 çalıştırıcı (runner)** üzerinde **macOS (ARM64 ve Intel)**, **Windows (x64)** ve **Linux (x64)** derlemelerini oluşturur:
+İki otomatik iş akışı, **4 paralel çalıştırıcı (runner)** üzerinde **macOS (ARM64 ve Intel)**, **Windows (x64)** ve **Linux (x64)** derlemelerini oluşturur:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: `main` dalına yapılan gönderimlerde (push), Çekme İsteklerinde (Pull Request) ve `workflow_dispatch` ile çalışır.
   - `lint-and-test`: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` ve `cargo test -p shipapp-app --locked` komutlarını çalıştırır.

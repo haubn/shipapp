@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — Studio App Store & Google Play di GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & Rilis)
 
-Dua alur kerja otomatis membangun **macOS (ARM64 & Intel)**, **Windows (x64)**, dan **Linux (x64)** di **3 runner**:
+Dua alur kerja otomatis membangun **macOS (ARM64 & Intel)**, **Windows (x64)**, dan **Linux (x64)** di **4 runner paralel**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: Berjalan pada push ke `main`, Pull Request, dan `workflow_dispatch`.
   - `lint-and-test`: menjalankan `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked`, dan `cargo test -p shipapp-app --locked`.

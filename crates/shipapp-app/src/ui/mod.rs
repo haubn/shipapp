@@ -33,7 +33,10 @@ use crate::history::UndoHistory;
 use crate::preview::pixmap_to_render_image;
 use crate::ui::drag::{CanvasDragTarget, DraggedCanvasTarget, OverlayPreset, snap_axis};
 use crate::ui::helpers::{hex_to_hsla, hsla_to_hex};
-use shipapp_ai::{AiClient, AiConfig, AiProviderKind, ImageTargetKind};
+use shipapp_ai::{
+    AccountTier, AiClient, AiConfig, AiProviderKind, GatewayHandle, ImageTargetKind,
+    RoutingStrategy,
+};
 
 pub mod ai_view;
 pub mod drag;
@@ -54,6 +57,15 @@ pub enum ActiveTab {
     AppIcon,
     Export,
     AiStudio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AiSubTab {
+    #[default]
+    Workflows,
+    Router,
+    Quotas,
+    Gateway,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +159,7 @@ pub struct ShipAppView {
     pub storefront_thumbs: Vec<Option<Arc<RenderImage>>>,
     pub feature_graphic_preview: Option<Arc<RenderImage>>,
     pub icon_previews: IconPreviews,
+    pub brand_logo: Option<Arc<RenderImage>>,
     pub preview_gen: u64,
     pub is_rendering: bool,
 
@@ -171,6 +184,19 @@ pub struct ShipAppView {
     pub ai_translate_pack: usize,
     pub ai_pack_with_images: bool,
     pub ai_image_locale_only: bool,
+    pub ai_sub_tab: AiSubTab,
+    pub ai_selected_account_idx: Option<usize>,
+    pub ai_acct_provider: AiProviderKind,
+    pub ai_acct_tier: AccountTier,
+    pub ai_acct_enforce_quota: bool,
+    pub ai_selected_combo_idx: Option<usize>,
+    pub ai_combo_strategy: RoutingStrategy,
+    pub ai_combo_free_first: bool,
+    pub ai_combo_max_failover: usize,
+    pub ai_combo_selected_accounts: Vec<String>,
+    pub ai_gateway_handle: Option<GatewayHandle>,
+    pub ai_gateway_error: Option<String>,
+    pub ai_last_route_info: Option<String>,
 
     // Guard against recursive programmatic updates
     pub syncing_inputs: bool,
@@ -198,6 +224,31 @@ pub struct ShipAppView {
     pub ai_image_model_input: Entity<InputState>,
     pub ai_app_desc_input: Entity<TextareaState>,
     pub ai_image_prompt_input: Entity<TextareaState>,
+    pub ai_acct_label_input: Entity<InputState>,
+    pub ai_acct_key_input: Entity<InputState>,
+    pub ai_acct_base_url_input: Entity<InputState>,
+    pub ai_acct_model_input: Entity<InputState>,
+    pub ai_acct_image_model_input: Entity<InputState>,
+    pub ai_acct_proxy_input: Entity<InputState>,
+    pub ai_acct_rpm_input: Entity<InputState>,
+    pub ai_acct_rpd_input: Entity<InputState>,
+    pub ai_acct_monthly_req_input: Entity<InputState>,
+    pub ai_acct_tpm_input: Entity<InputState>,
+    pub ai_acct_tpd_input: Entity<InputState>,
+    pub ai_acct_monthly_tok_input: Entity<InputState>,
+    pub ai_acct_daily_budget_input: Entity<InputState>,
+    pub ai_acct_monthly_budget_input: Entity<InputState>,
+    pub ai_acct_price_in_input: Entity<InputState>,
+    pub ai_acct_price_out_input: Entity<InputState>,
+    pub ai_acct_warn_pct_input: Entity<InputState>,
+    pub ai_acct_cooldown_input: Entity<InputState>,
+    pub ai_acct_priority_input: Entity<InputState>,
+    pub ai_acct_weight_input: Entity<InputState>,
+    pub ai_proxy_pool_input: Entity<TextareaState>,
+    pub ai_combo_id_input: Entity<InputState>,
+    pub ai_combo_name_input: Entity<InputState>,
+    pub ai_gw_port_input: Entity<InputState>,
+    pub ai_gw_key_input: Entity<InputState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -353,6 +404,36 @@ impl ShipAppView {
             ),
             2,
         );
+        let ai_acct_label_input = mk_input(window, cx, "e.g. Gemini Free #1");
+        let ai_acct_key_input = mk_input(window, cx, "AIza… / gsk_… / sk-or-…");
+        let ai_acct_base_url_input = mk_input(window, cx, "https://api.groq.com/openai/v1");
+        let ai_acct_model_input = mk_input(window, cx, "gemini-2.5-flash / llama-3.3-70b-versatile");
+        let ai_acct_image_model_input = mk_input(window, cx, "imagen-3.0-generate-002 / gpt-image-1");
+        let ai_acct_proxy_input = mk_input(window, cx, "http://user:pass@host:8080");
+        let ai_acct_rpm_input = mk_input(window, cx, "10");
+        let ai_acct_rpd_input = mk_input(window, cx, "250");
+        let ai_acct_monthly_req_input = mk_input(window, cx, "0");
+        let ai_acct_tpm_input = mk_input(window, cx, "0");
+        let ai_acct_tpd_input = mk_input(window, cx, "0");
+        let ai_acct_monthly_tok_input = mk_input(window, cx, "0");
+        let ai_acct_daily_budget_input = mk_input(window, cx, "0.0");
+        let ai_acct_monthly_budget_input = mk_input(window, cx, "0.0");
+        let ai_acct_price_in_input = mk_input(window, cx, "0.0");
+        let ai_acct_price_out_input = mk_input(window, cx, "0.0");
+        let ai_acct_warn_pct_input = mk_input(window, cx, "80");
+        let ai_acct_cooldown_input = mk_input(window, cx, "60");
+        let ai_acct_priority_input = mk_input(window, cx, "10");
+        let ai_acct_weight_input = mk_input(window, cx, "1");
+        let ai_proxy_pool_input = mk_textarea(
+            window,
+            cx,
+            "http://user:pass@proxy1.example:8080\nhttp://user:pass@proxy2.example:8080",
+            3,
+        );
+        let ai_combo_id_input = mk_input(window, cx, "my-free-combo");
+        let ai_combo_name_input = mk_input(window, cx, "Free Fast Pool");
+        let ai_gw_port_input = mk_input(window, cx, "8787");
+        let ai_gw_key_input = mk_input(window, cx, "shipapp-gw-…");
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -917,6 +998,7 @@ impl ShipAppView {
             storefront_thumbs: Vec::new(),
             feature_graphic_preview: None,
             icon_previews: IconPreviews::default(),
+            brand_logo: crate::preview::load_brand_logo_image(),
             preview_gen: 0,
             is_rendering: false,
             validation,
@@ -937,6 +1019,19 @@ impl ShipAppView {
             ai_translate_pack: 1,
             ai_pack_with_images: false,
             ai_image_locale_only: false,
+            ai_sub_tab: AiSubTab::Workflows,
+            ai_selected_account_idx: None,
+            ai_acct_provider: AiProviderKind::Gemini,
+            ai_acct_tier: AccountTier::Free,
+            ai_acct_enforce_quota: true,
+            ai_selected_combo_idx: None,
+            ai_combo_strategy: RoutingStrategy::FreeFirstRoundRobin,
+            ai_combo_free_first: true,
+            ai_combo_max_failover: 8,
+            ai_combo_selected_accounts: Vec::new(),
+            ai_gateway_handle: None,
+            ai_gateway_error: None,
+            ai_last_route_info: None,
             syncing_inputs: false,
             _subscriptions: subscriptions,
             app_name_input,
@@ -960,6 +1055,31 @@ impl ShipAppView {
             ai_image_model_input,
             ai_app_desc_input,
             ai_image_prompt_input,
+            ai_acct_label_input,
+            ai_acct_key_input,
+            ai_acct_base_url_input,
+            ai_acct_model_input,
+            ai_acct_image_model_input,
+            ai_acct_proxy_input,
+            ai_acct_rpm_input,
+            ai_acct_rpd_input,
+            ai_acct_monthly_req_input,
+            ai_acct_tpm_input,
+            ai_acct_tpd_input,
+            ai_acct_monthly_tok_input,
+            ai_acct_daily_budget_input,
+            ai_acct_monthly_budget_input,
+            ai_acct_price_in_input,
+            ai_acct_price_out_input,
+            ai_acct_warn_pct_input,
+            ai_acct_cooldown_input,
+            ai_acct_priority_input,
+            ai_acct_weight_input,
+            ai_proxy_pool_input,
+            ai_combo_id_input,
+            ai_combo_name_input,
+            ai_gw_port_input,
+            ai_gw_key_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -987,6 +1107,8 @@ impl ShipAppView {
 
         view.sync_controls_from_model(window, cx);
         view.sync_ai_inputs(window, cx);
+        view.sync_ai_router_inputs(window, cx);
+        shipapp_ai::global_router().update_config(view.ai_config.clone());
         view.schedule_render_all(cx);
         window.focus(&view.focus_handle, cx);
         view
@@ -2615,6 +2737,10 @@ impl ShipAppView {
 
     pub fn save_ai_settings(&mut self, cx: &mut Context<Self>) {
         self.ai_config.normalize();
+        shipapp_ai::global_router().update_config(self.ai_config.clone());
+        if let Some(ref gw) = self.ai_gateway_handle {
+            gw.update_config(self.ai_config.clone());
+        }
         match shipapp_ai::save_ai_config(&self.ai_config) {
             Ok(path) => {
                 self.ai_error = None;

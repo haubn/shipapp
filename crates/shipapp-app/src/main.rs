@@ -222,6 +222,196 @@ enum AiCommands {
         #[arg(long, default_value_t = false)]
         commit_play: bool,
     },
+    /// List built-in free-first AI provider presets
+    Presets,
+    /// List configured AI accounts and live redacted status
+    Accounts,
+    /// Add or update an AI account in the multi-account failover pool
+    AccountAdd {
+        /// Optional built-in free preset (e.g. gemini_free, groq_free, openrouter_free, cerebras_free, github_models_free, mistral_free, ollama_local)
+        #[arg(long)]
+        preset: Option<String>,
+        /// Unique account ID (auto-generated if omitted)
+        #[arg(long)]
+        id: Option<String>,
+        /// Human-readable display label
+        #[arg(long)]
+        label: Option<String>,
+        /// Provider kind: openai, gemini, claude, ollama, openai_compatible
+        #[arg(long)]
+        provider: Option<String>,
+        /// Tier priority: free, local, freemium, paid
+        #[arg(long)]
+        tier: Option<String>,
+        /// API key (stored locally in ai_config.json with mode 0600)
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Custom API base URL
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Primary text model ID
+        #[arg(long)]
+        model: Option<String>,
+        /// Optional image generation model ID
+        #[arg(long)]
+        image_model: Option<String>,
+        /// Optional HTTP/HTTPS proxy URL (e.g. http://user:pass@host:8080)
+        #[arg(long)]
+        proxy: Option<String>,
+        /// Proactive requests-per-minute cap (0 = unlimited)
+        #[arg(long)]
+        rpm: Option<u32>,
+        /// Proactive requests-per-day cap (0 = unlimited)
+        #[arg(long)]
+        rpd: Option<u32>,
+        /// Proactive requests-per-month cap (0 = unlimited)
+        #[arg(long)]
+        monthly_req: Option<u32>,
+        /// Proactive tokens-per-minute cap (0 = unlimited)
+        #[arg(long)]
+        tpm: Option<u64>,
+        /// Proactive tokens-per-day cap (0 = unlimited)
+        #[arg(long)]
+        tpd: Option<u64>,
+        /// Proactive tokens-per-month cap (0 = unlimited)
+        #[arg(long)]
+        monthly_tokens: Option<u64>,
+        /// Daily USD budget cap (0 = unlimited)
+        #[arg(long)]
+        daily_budget: Option<f64>,
+        /// Monthly USD budget cap (0 = unlimited)
+        #[arg(long)]
+        monthly_budget: Option<f64>,
+        /// Price per 1M input tokens (USD)
+        #[arg(long)]
+        price_in: Option<f64>,
+        /// Price per 1M output tokens (USD)
+        #[arg(long)]
+        price_out: Option<f64>,
+        /// Price per generated image (USD)
+        #[arg(long)]
+        price_img: Option<f64>,
+        /// Warning alert threshold percentage (1..=99, default 80)
+        #[arg(long)]
+        warn_pct: Option<u8>,
+        /// Monitor-only mode: warn without blocking/failing over when quota is exceeded
+        #[arg(long, default_value_t = false)]
+        monitor_only: bool,
+        /// Cooldown seconds after hitting 429 rate limit
+        #[arg(long)]
+        cooldown: Option<u64>,
+        /// Priority number (lower runs first)
+        #[arg(long)]
+        priority: Option<u32>,
+        /// Round-robin weight (1..=5)
+        #[arg(long)]
+        weight: Option<u32>,
+    },
+    /// Remove an AI account from the failover pool
+    AccountRemove {
+        /// Account ID to remove
+        id: String,
+    },
+    /// Inspect live and persisted per-API quota usage, tokens, costs, and reset timers
+    Quotas {
+        /// Filter to a single account ID
+        #[arg(long)]
+        account: Option<String>,
+    },
+    /// Update quota limits and pricing on an existing AI account without touching credentials
+    QuotaSet {
+        /// Account ID to update
+        id: String,
+        #[arg(long)]
+        rpm: Option<u32>,
+        #[arg(long)]
+        rpd: Option<u32>,
+        #[arg(long)]
+        monthly_req: Option<u32>,
+        #[arg(long)]
+        tpm: Option<u64>,
+        #[arg(long)]
+        tpd: Option<u64>,
+        #[arg(long)]
+        monthly_tokens: Option<u64>,
+        #[arg(long)]
+        daily_budget: Option<f64>,
+        #[arg(long)]
+        monthly_budget: Option<f64>,
+        #[arg(long)]
+        price_in: Option<f64>,
+        #[arg(long)]
+        price_out: Option<f64>,
+        #[arg(long)]
+        price_img: Option<f64>,
+        #[arg(long)]
+        warn_pct: Option<u8>,
+        /// Set true to enforce automatic failover on limit, false for monitor-only
+        #[arg(long)]
+        enforce: Option<bool>,
+    },
+    /// Reset persisted quota counters for one or all AI accounts
+    QuotaReset {
+        /// Account ID to reset (omit to reset all accounts)
+        #[arg(long)]
+        account: Option<String>,
+        /// Reset scope: daily, monthly, all, or cooldowns
+        #[arg(long, default_value = "daily")]
+        scope: String,
+    },
+    /// Create or update a virtual combo model that rotates across multiple accounts
+    ComboSave {
+        /// Virtual model ID exposed in AI Studio and /v1/models
+        #[arg(long)]
+        id: String,
+        /// Display name
+        #[arg(long)]
+        name: Option<String>,
+        /// Strategy: free_first_round_robin, round_robin, priority_failover, least_used
+        #[arg(long, default_value = "free_first_round_robin")]
+        strategy: String,
+        /// Comma-separated account IDs (omit to include all enabled accounts)
+        #[arg(long)]
+        accounts: Option<String>,
+        /// Prioritize free & local tiers before paid accounts
+        #[arg(long, default_value_t = true)]
+        free_first: bool,
+        /// Maximum failover attempts per request
+        #[arg(long, default_value_t = 8)]
+        max_retries: usize,
+        /// Set this combo as active immediately
+        #[arg(long, default_value_t = true)]
+        activate: bool,
+    },
+    /// Remove a virtual combo model
+    ComboRemove {
+        /// Combo model ID to remove
+        id: String,
+    },
+    /// Run the OpenAI-compatible Local / Public-LAN AI Gateway in the foreground
+    Serve {
+        /// Bind host override (e.g. 127.0.0.1 or 0.0.0.0)
+        #[arg(long)]
+        host: Option<String>,
+        /// Port override (default 8787)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Expose on all local network interfaces (0.0.0.0) for LAN apps
+        #[arg(long, default_value_t = false)]
+        public_lan: bool,
+        /// Default combo model ID
+        #[arg(long)]
+        model: Option<String>,
+        /// Bearer API key override for authenticating clients
+        #[arg(long)]
+        api_key: Option<String>,
+        /// Require Bearer token authentication on /v1/* endpoints
+        #[arg(long, default_value_t = false)]
+        require_auth: bool,
+        /// Disable permissive CORS headers
+        #[arg(long, default_value_t = false)]
+        no_cors: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -519,6 +709,468 @@ fn run_ai_cli(action: AiCommands) -> Result<()> {
             };
             let report = shipapp_mcp::autopublish_blocking(store_cfg, &opts)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
+            Ok(())
+        }
+        AiCommands::Presets => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(shipapp_ai::FREE_PRESETS)?
+            );
+            Ok(())
+        }
+        AiCommands::Accounts => {
+            let router = shipapp_ai::AiRouter::with_shared_metrics(
+                cfg,
+                shipapp_ai::global_router_state().clone(),
+            );
+            let snap = router.status_snapshot();
+            println!("{}", serde_json::to_string_pretty(&snap)?);
+            Ok(())
+        }
+        AiCommands::AccountAdd {
+            preset,
+            id,
+            label,
+            provider,
+            tier,
+            api_key,
+            base_url,
+            model,
+            image_model,
+            proxy,
+            rpm,
+            rpd,
+            monthly_req,
+            tpm,
+            tpd,
+            monthly_tokens,
+            daily_budget,
+            monthly_budget,
+            price_in,
+            price_out,
+            price_img,
+            warn_pct,
+            monitor_only,
+            cooldown,
+            priority,
+            weight,
+        } => {
+            let mut cfg = cfg;
+            let mut acc = if let Some(preset_id) = preset.as_deref() {
+                let p = shipapp_ai::FreeProviderPreset::find(preset_id).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Unknown preset '{preset_id}'. Run `shipapp ai presets` to list valid IDs."
+                    )
+                })?;
+                let eff_id = id.unwrap_or_else(|| {
+                    let base = p.id.replace('_', "-");
+                    let mut n = 1usize;
+                    loop {
+                        let cand = format!("{base}-{n}");
+                        if !cfg.accounts.iter().any(|a| a.id == cand) {
+                            break cand;
+                        }
+                        n += 1;
+                    }
+                });
+                p.to_account(eff_id, label, api_key.unwrap_or_default(), proxy)
+            } else {
+                let prov = provider
+                    .as_deref()
+                    .and_then(shipapp_ai::AiProviderKind::from_code)
+                    .unwrap_or(shipapp_ai::AiProviderKind::OpenAiCompatible);
+                let acc_tier = tier
+                    .as_deref()
+                    .and_then(shipapp_ai::AccountTier::from_code)
+                    .unwrap_or(shipapp_ai::AccountTier::Free);
+                let eff_id = id.unwrap_or_else(|| {
+                    format!("{}-{}", prov.code(), cfg.accounts.len() + 1)
+                });
+                shipapp_ai::AiAccount {
+                    id: eff_id.clone(),
+                    label: label.unwrap_or(eff_id),
+                    provider: prov,
+                    tier: acc_tier,
+                    api_key: api_key.unwrap_or_default(),
+                    base_url: base_url.clone().unwrap_or_default(),
+                    model: model.clone().unwrap_or_default(),
+                    image_model: image_model.clone().unwrap_or_default(),
+                    proxy_url: proxy,
+                    enabled: true,
+                    priority: acc_tier.default_priority(),
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: shipapp_ai::AccountQuota::default(),
+                    notes: String::new(),
+                }
+            };
+            if let Some(p_raw) = provider.as_deref()
+                && let Some(p) = shipapp_ai::AiProviderKind::from_code(p_raw)
+            {
+                acc.provider = p;
+            }
+            if let Some(t_raw) = tier.as_deref()
+                && let Some(t) = shipapp_ai::AccountTier::from_code(t_raw)
+            {
+                acc.tier = t;
+            }
+            if let Some(u) = base_url {
+                acc.base_url = u;
+            }
+            if let Some(m) = model {
+                acc.model = m;
+            }
+            if let Some(im) = image_model {
+                acc.image_model = im;
+            }
+            if let Some(v) = rpm {
+                acc.rpm_limit = v;
+            }
+            if let Some(v) = rpd {
+                acc.rpd_limit = v;
+            }
+            if let Some(v) = monthly_req {
+                acc.quota.monthly_request_limit = v;
+            }
+            if let Some(v) = tpm {
+                acc.quota.tpm_limit = v;
+            }
+            if let Some(v) = tpd {
+                acc.quota.tpd_limit = v;
+            }
+            if let Some(v) = monthly_tokens {
+                acc.quota.monthly_token_limit = v;
+            }
+            if let Some(v) = daily_budget {
+                acc.quota.daily_budget_usd = v;
+            }
+            if let Some(v) = monthly_budget {
+                acc.quota.monthly_budget_usd = v;
+            }
+            if let Some(v) = price_in {
+                acc.quota.cost_per_1m_input_usd = v;
+            }
+            if let Some(v) = price_out {
+                acc.quota.cost_per_1m_output_usd = v;
+            }
+            if let Some(v) = price_img {
+                acc.quota.cost_per_image_usd = v;
+            }
+            if let Some(v) = warn_pct {
+                acc.quota.warn_threshold_pct = v;
+            }
+            if monitor_only {
+                acc.quota.enforce_limits = false;
+            }
+            if let Some(v) = cooldown {
+                acc.cooldown_secs = v;
+            }
+            if let Some(v) = priority {
+                acc.priority = v;
+            }
+            if let Some(v) = weight {
+                acc.weight = v;
+            }
+            if let Some(ref p) = acc.proxy_url {
+                let lower = p.trim().to_ascii_lowercase();
+                if lower.starts_with("socks") {
+                    anyhow::bail!(
+                        "SOCKS proxies are not supported without extra deps; use http:// or https:// proxy URLs."
+                    );
+                }
+            }
+            acc.normalize();
+            let redacted = acc.redacted_json();
+            if let Some(pos) = cfg.accounts.iter().position(|a| a.id == acc.id) {
+                cfg.accounts[pos] = acc;
+            } else {
+                cfg.accounts.push(acc);
+            }
+            cfg.use_router = true;
+            cfg.ensure_default_combo();
+            let path = shipapp_ai::save_ai_config(&cfg)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "saved_to": path.display().to_string(),
+                    "router_enabled": cfg.use_router,
+                    "account": redacted,
+                }))?
+            );
+            Ok(())
+        }
+        AiCommands::AccountRemove { id } => {
+            let mut cfg = cfg;
+            let needle = id.trim().to_ascii_lowercase();
+            let before = cfg.accounts.len();
+            cfg.accounts.retain(|a| a.id != needle);
+            for combo in &mut cfg.combo_models {
+                combo.targets.retain(|t| t.account_id != needle);
+            }
+            if cfg.accounts.len() == before {
+                anyhow::bail!("No account found with id '{needle}'");
+            }
+            let path = shipapp_ai::save_ai_config(&cfg)?;
+            println!("Removed account '{needle}' and updated {}", path.display());
+            Ok(())
+        }
+        AiCommands::Quotas { account } => {
+            let router = shipapp_ai::AiRouter::with_shared_metrics(
+                cfg,
+                shipapp_ai::global_router_state().clone(),
+            );
+            let snap = router.quota_snapshot();
+            if let Some(ref acc_id) = account {
+                let needle = acc_id.trim().to_ascii_lowercase();
+                let found = snap
+                    .accounts
+                    .iter()
+                    .find(|a| a.id.eq_ignore_ascii_case(&needle))
+                    .ok_or_else(|| anyhow::anyhow!("No account found with id '{needle}'"))?;
+                println!("{}", serde_json::to_string_pretty(found)?);
+            } else {
+                println!("{}", serde_json::to_string_pretty(&snap)?);
+            }
+            Ok(())
+        }
+        AiCommands::QuotaSet {
+            id,
+            rpm,
+            rpd,
+            monthly_req,
+            tpm,
+            tpd,
+            monthly_tokens,
+            daily_budget,
+            monthly_budget,
+            price_in,
+            price_out,
+            price_img,
+            warn_pct,
+            enforce,
+        } => {
+            let mut cfg = cfg;
+            let needle = id.trim().to_ascii_lowercase();
+            let acc = cfg
+                .accounts
+                .iter_mut()
+                .find(|a| a.id.eq_ignore_ascii_case(&needle))
+                .ok_or_else(|| anyhow::anyhow!("No account found with id '{needle}'"))?;
+            if let Some(v) = rpm {
+                acc.rpm_limit = v;
+            }
+            if let Some(v) = rpd {
+                acc.rpd_limit = v;
+            }
+            if let Some(v) = monthly_req {
+                acc.quota.monthly_request_limit = v;
+            }
+            if let Some(v) = tpm {
+                acc.quota.tpm_limit = v;
+            }
+            if let Some(v) = tpd {
+                acc.quota.tpd_limit = v;
+            }
+            if let Some(v) = monthly_tokens {
+                acc.quota.monthly_token_limit = v;
+            }
+            if let Some(v) = daily_budget {
+                acc.quota.daily_budget_usd = v;
+            }
+            if let Some(v) = monthly_budget {
+                acc.quota.monthly_budget_usd = v;
+            }
+            if let Some(v) = price_in {
+                acc.quota.cost_per_1m_input_usd = v;
+            }
+            if let Some(v) = price_out {
+                acc.quota.cost_per_1m_output_usd = v;
+            }
+            if let Some(v) = price_img {
+                acc.quota.cost_per_image_usd = v;
+            }
+            if let Some(v) = warn_pct {
+                acc.quota.warn_threshold_pct = v;
+            }
+            if let Some(v) = enforce {
+                acc.quota.enforce_limits = v;
+            }
+            acc.normalize();
+            let redacted = acc.redacted_json();
+            let path = shipapp_ai::save_ai_config(&cfg)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "saved_to": path.display().to_string(),
+                    "account": redacted,
+                }))?
+            );
+            Ok(())
+        }
+        AiCommands::QuotaReset { account, scope } => {
+            let parsed_scope = shipapp_ai::QuotaResetScope::from_code(&scope).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Invalid scope '{scope}'. Use daily, monthly, all, or cooldowns."
+                )
+            })?;
+            let router = shipapp_ai::AiRouter::with_shared_metrics(
+                cfg,
+                shipapp_ai::global_router_state().clone(),
+            );
+            router.reset_quota(account.as_deref(), parsed_scope);
+            let snap = router.quota_snapshot();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "ok": true,
+                    "scope": parsed_scope.code(),
+                    "account": account,
+                    "quotas": snap,
+                }))?
+            );
+            Ok(())
+        }
+        AiCommands::ComboSave {
+            id,
+            name,
+            strategy,
+            accounts,
+            free_first,
+            max_retries,
+            activate,
+        } => {
+            let mut cfg = cfg;
+            let strat = shipapp_ai::RoutingStrategy::from_code(&strategy).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Unknown strategy '{strategy}'. Use free_first_round_robin, round_robin, priority_failover, or least_used."
+                )
+            })?;
+            let targets: Vec<shipapp_ai::ComboTarget> = accounts
+                .as_deref()
+                .map(|csv| {
+                    csv.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(|acc_id| shipapp_ai::ComboTarget {
+                            account_id: acc_id.to_string(),
+                            model_override: None,
+                            weight: 1,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut combo = shipapp_ai::ComboModel {
+                id,
+                name: name.unwrap_or_default(),
+                strategy: strat,
+                free_first,
+                targets,
+                max_failover_attempts: max_retries,
+                enabled: true,
+            };
+            combo.normalize();
+            let cid = combo.id.clone();
+            if let Some(pos) = cfg.combo_models.iter().position(|c| c.id == cid) {
+                cfg.combo_models[pos] = combo.clone();
+            } else {
+                cfg.combo_models.push(combo.clone());
+            }
+            if activate {
+                cfg.active_combo_model = Some(cid);
+                cfg.use_router = true;
+            }
+            let path = shipapp_ai::save_ai_config(&cfg)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "saved_to": path.display().to_string(),
+                    "combo": combo,
+                    "active_combo_model": cfg.active_combo_model,
+                }))?
+            );
+            Ok(())
+        }
+        AiCommands::ComboRemove { id } => {
+            let mut cfg = cfg;
+            let needle = id.trim().to_ascii_lowercase();
+            let before = cfg.combo_models.len();
+            cfg.combo_models.retain(|c| c.id != needle);
+            if cfg.combo_models.len() == before {
+                anyhow::bail!("No combo model found with id '{needle}'");
+            }
+            if cfg.active_combo_model.as_deref() == Some(needle.as_str()) {
+                cfg.active_combo_model = cfg
+                    .combo_models
+                    .iter()
+                    .find(|c| c.enabled)
+                    .map(|c| c.id.clone());
+            }
+            let path = shipapp_ai::save_ai_config(&cfg)?;
+            println!("Removed combo '{needle}' and updated {}", path.display());
+            Ok(())
+        }
+        AiCommands::Serve {
+            host,
+            port,
+            public_lan,
+            model,
+            api_key,
+            require_auth,
+            no_cors,
+        } => {
+            let mut cfg = cfg;
+            if let Some(h) = host {
+                cfg.gateway.bind_host = h;
+            }
+            if let Some(p) = port {
+                cfg.gateway.port = p;
+            }
+            if public_lan {
+                cfg.gateway.public_lan = true;
+            }
+            if let Some(m) = model {
+                cfg.gateway.default_model = m;
+            }
+            if let Some(k) = api_key {
+                cfg.gateway.api_key = k;
+                cfg.gateway.require_auth = true;
+            }
+            if require_auth {
+                cfg.gateway.require_auth = true;
+            }
+            if no_cors {
+                cfg.gateway.allow_cors = false;
+            }
+            cfg.gateway.enabled = true;
+            cfg.normalize();
+
+            let handle = shipapp_ai::start_gateway_background(cfg.clone())?;
+            let local_url = handle.local_base_url();
+            println!("ShipApp Local AI Gateway running (OpenAI-compatible)");
+            println!("  Local Base URL : {local_url}");
+            if let Some(lan_url) = handle.lan_base_url() {
+                println!("  LAN Base URL   : {lan_url}");
+            }
+            println!(
+                "  Default Model  : {} | Auth: {} | CORS: {}",
+                cfg.gateway.default_model,
+                if cfg.gateway.require_auth && !cfg.gateway.api_key.is_empty() {
+                    "Bearer token required"
+                } else {
+                    "open"
+                },
+                if cfg.gateway.allow_cors { "on" } else { "off" }
+            );
+            println!("  Endpoints      : /health, /v1/models, /v1/chat/completions, /v1/images/generations, /v1/router/status, /v1/router/quotas, /v1/router/quotas/reset");
+            println!(
+                "  Example        : curl {local_url}/chat/completions -H \"Content-Type: application/json\" -d '{{\"model\":\"{}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello\"}}]}}'",
+                cfg.gateway.default_model
+            );
+            println!("Press Ctrl+C to stop.");
+            shipapp_ai::block_on(std::future::pending::<()>());
+            #[allow(unreachable_code)]
             Ok(())
         }
     }

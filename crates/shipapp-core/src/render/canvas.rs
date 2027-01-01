@@ -569,22 +569,32 @@ pub fn load_source_image(
     // For SVG rasterize at target resolution for razor-sharp output.
     let svg_bytes =
         fs::read(path).with_context(|| format!("Failed to read SVG {}", path.display()))?;
+    let pixmap = render_svg_bytes_to_pixmap(&svg_bytes, target_svg_size)
+        .with_context(|| format!("Failed to render SVG {}", path.display()))?;
+    let out_w = pixmap.width();
+    let out_h = pixmap.height();
+    let straight = crate::render::pixmap_to_rgba8(&pixmap);
+    let img = RgbaImage::from_raw(out_w, out_h, straight)
+        .context("Failed to construct RGBA image from SVG")?;
+    Ok(Arc::new(img))
+}
+
+/// Rasterizes raw SVG bytes into a premultiplied `tiny_skia::Pixmap` scaled so its
+/// longest edge equals `target_size` (minimum 64px) for razor-sharp vector output.
+pub fn render_svg_bytes_to_pixmap(svg_bytes: &[u8], target_size: u32) -> Result<Pixmap> {
     let opts = resvg::usvg::Options::default();
     let resolvers = resvg::usvg::Resolvers::default();
-    let tree = resvg::usvg::Tree::from_data(&svg_bytes, &opts, &resolvers)
-        .with_context(|| format!("Failed to parse SVG {}", path.display()))?;
+    let tree = resvg::usvg::Tree::from_data(svg_bytes, &opts, &resolvers)
+        .context("Failed to parse SVG bytes")?;
     let size = tree.size();
     let max_dim = size.width().max(size.height()).max(1.0);
-    let scale = target_svg_size.max(64) as f32 / max_dim;
+    let scale = target_size.max(64) as f32 / max_dim;
     let out_w = ((size.width() * scale).round() as u32).max(1);
     let out_h = ((size.height() * scale).round() as u32).max(1);
     let mut pixmap = Pixmap::new(out_w, out_h).context("Failed to allocate SVG pixmap")?;
     let transform = Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
-    let straight = crate::render::pixmap_to_rgba8(&pixmap);
-    let img = RgbaImage::from_raw(out_w, out_h, straight)
-        .context("Failed to construct RGBA image from SVG")?;
-    Ok(Arc::new(img))
+    Ok(pixmap)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -996,4 +1006,33 @@ pub fn draw_placeholder_app_ui(
         transform.pre_translate(x, y),
         mask.as_ref(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_svg_bytes_to_pixmap;
+
+    #[test]
+    fn brand_logo_svgs_render_non_empty_with_resvg() {
+        let master = include_bytes!("../../../../assets/icon/shipapp-icon.svg");
+        let macos = include_bytes!("../../../../assets/icon/shipapp-icon-macos.svg");
+
+        for (name, bytes) in [("master", master.as_slice()), ("macos", macos.as_slice())] {
+            let pixmap = render_svg_bytes_to_pixmap(bytes, 64)
+                .unwrap_or_else(|e| panic!("failed to render {name} SVG: {e}"));
+            assert_eq!(pixmap.width(), 64, "{name} width");
+            assert_eq!(pixmap.height(), 64, "{name} height");
+            let opaque_pixels = pixmap
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 200)
+                .count();
+            assert!(
+                opaque_pixels > 1800,
+                "{name} SVG rendered too few opaque pixels: {opaque_pixels}"
+            );
+        }
+    }
 }

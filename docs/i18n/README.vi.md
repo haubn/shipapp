@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — Studio App Store & Google Play trên GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -188,17 +192,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & Phát hành)
 
-Hai quy trình tự động biên dịch cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)** trên **3 runner**:
+Hai quy trình tự động biên dịch cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)** trên **4 runner song song**:
 
-- **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: Chạy khi push lên `main`, tạo Pull Request và kích hoạt `workflow_dispatch`.
+- **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: Chạy khi push lên `main`, tạo Pull Request (bỏ qua thay đổi chỉ trong `docs/**` và `*.md`) và kích hoạt `workflow_dispatch`.
   - `lint-and-test`: chạy `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-ai --locked`, `cargo test -p shipapp-mcp --release --locked` và `cargo test -p shipapp-app --locked`.
-  - `build`: biên dịch các tệp nhị phân release cho cả `shipapp` và `shipapp-mcp` trên `macos-15-intel` (ARM64 + x86_64 kèm kiểm tra `lipo -archs`), `windows-latest` và `ubuntu-latest`, chạy smoke test cho CLI + `--check-auth`, rồi tải lên các gói nén kèm mã kiểm tra `.sha256`.
+  - `build`: biên dịch các tệp nhị phân cho cả `shipapp` và `shipapp-mcp` song song trên **4 runner** — `macOS ARM64` và `macOS Intel` (mỗi job chạy trên `macos-15-intel` kèm kiểm tra `lipo -archs`), `windows-latest` và `ubuntu-latest`, chạy smoke test cho CLI + `--check-auth`, rồi tải lên các gói nén kèm mã kiểm tra `.sha256`. CI dùng `opt-level=1` để biên dịch nhanh (`release.yml` giữ nguyên `opt-level=3`).
   - Hỗ trợ tham số đầu vào `macos_runner` khi chạy `workflow_dispatch` (`macos-15-intel`, `macos-26-intel`, `macos-15`, `macos-26`, `macos-latest`, `self-hosted`).
 - **[.github/workflows/release.yml](../../.github/workflows/release.yml)**: Chạy khi có thẻ (tag) `v*` (hoặc `workflow_dispatch`), đóng gói `shipapp` + `shipapp-mcp` kèm `SHA256SUMS.txt` và phát hành một **GitHub Release**:
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
   ```
+- **[scripts/package-macos.sh](../../scripts/package-macos.sh)**: Tạo và kiểm tra `ShipApp.app/Contents/Info.plist`, xóa extended attributes trước khi ký, ký theo thứ tự từ trong ra ngoài (`codesign` cho `shipapp-mcp`, `ShipApp.app/Contents/MacOS/shipapp`, rồi `ShipApp.app`), và đóng gói bằng `COPYFILE_DISABLE=1` (chặn mọi tệp AppleDouble `._*`).
+  - Tự động ký **Apple Developer ID + Hardened Runtime** (kèm `notarytool` notarize + staple tùy chọn) khi các secrets `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, cùng bộ API key (`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`) hoặc Apple ID (`APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD`) được cấu hình trong `release.yml`.
+  - Mặc định ký ad-hoc khi chưa có secrets (nếu macOS Gatekeeper báo bản tải về bị hỏng, chạy `xattr -dr com.apple.quarantine /Applications/ShipApp.app`).
 
 ## Kiến trúc Workspace
 

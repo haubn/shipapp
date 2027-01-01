@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — App Store & Google Play Studio on GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -188,17 +192,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & Release)
 
-Two automated workflows build **macOS (ARM64 & Intel)**, **Windows (x64)**, and **Linux (x64)** across **3 runners**:
+Two automated workflows build **macOS (ARM64 & Intel)**, **Windows (x64)**, and **Linux (x64)** across **4 parallel runners**:
 
-- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pushes to `main`, Pull Requests, and `workflow_dispatch`.
+- **[.github/workflows/ci.yml](.github/workflows/ci.yml)**: Runs on pushes to `main`, Pull Requests (ignoring `docs/**` and `*.md`), and `workflow_dispatch`.
   - `lint-and-test`: runs `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-ai --locked`, `cargo test -p shipapp-mcp --release --locked`, and `cargo test -p shipapp-app --locked`.
-  - `build`: compiles release binaries for both `shipapp` and `shipapp-mcp` on `macos-15-intel` (ARM64 + x86_64 with `lipo -archs`), `windows-latest`, and `ubuntu-latest`, runs CLI + `--check-auth` smoke tests, and uploads archives with `.sha256` checksums.
+  - `build`: compiles binaries for both `shipapp` and `shipapp-mcp` in parallel across **4 runners** — `macOS ARM64` and `macOS Intel` (each on `macos-15-intel` with `lipo -archs`), `windows-latest`, and `ubuntu-latest` — runs CLI + `--check-auth` smoke tests, and uploads archives with `.sha256` checksums. Uses `opt-level=1` in CI for fast feedback (`release.yml` uses full `opt-level=3`).
   - Supports `workflow_dispatch` input `macos_runner` (`macos-15-intel`, `macos-26-intel`, `macos-15`, `macos-26`, `macos-latest`, `self-hosted`).
 - **[.github/workflows/release.yml](.github/workflows/release.yml)**: Runs on `v*` tags (or `workflow_dispatch`), packages `shipapp` + `shipapp-mcp` archives with `SHA256SUMS.txt`, and publishes a **GitHub Release**:
   ```bash
   git tag v0.1.0
   git push origin v0.1.0
   ```
+- **[scripts/package-macos.sh](scripts/package-macos.sh)**: Builds and validates `ShipApp.app/Contents/Info.plist`, strips host extended attributes, signs inside-out (`codesign` for `shipapp-mcp`, `ShipApp.app/Contents/MacOS/shipapp`, and `ShipApp.app`), and archives with `COPYFILE_DISABLE=1` (rejecting any `._*` AppleDouble entries).
+  - Uses **Apple Developer ID + Hardened Runtime** (and optional `notarytool` notarization + stapling) when `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, plus either App Store Connect API key (`APPLE_NOTARY_KEY_BASE64`, `APPLE_NOTARY_KEY_ID`, `APPLE_NOTARY_ISSUER_ID`) or Apple ID (`APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_SPECIFIC_PASSWORD`) secrets are set in `release.yml`.
+  - Falls back to ad-hoc signing otherwise (if macOS Gatekeeper flags a downloaded ad-hoc build as damaged, run `xattr -dr com.apple.quarantine /Applications/ShipApp.app`).
 
 ## Workspace Architecture
 

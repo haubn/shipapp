@@ -8,6 +8,7 @@ pub mod text;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+pub use canvas::render_svg_bytes_to_pixmap;
 pub use tiny_skia::Pixmap;
 
 use crate::model::HexColor;

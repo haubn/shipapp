@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — สตูดิโอสำหรับ App Store & Google Play บน GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI และ Release)
 
-เวิร์กโฟลว์อัตโนมัติสองตัวจะบิลด์สำหรับ **macOS (ARM64 & Intel)**, **Windows (x64)** และ **Linux (x64)** บน **3 runners**:
+เวิร์กโฟลว์อัตโนมัติสองตัวจะบิลด์สำหรับ **macOS (ARM64 & Intel)**, **Windows (x64)** และ **Linux (x64)** บน **4 runners แบบขนาน**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: ทำงานเมื่อ push ไปยัง `main`, เปิด Pull Request และสั่งรันผ่าน `workflow_dispatch`
   - `lint-and-test`: รัน `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` และ `cargo test -p shipapp-app --locked`

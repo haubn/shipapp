@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — GPUI पर बना App Store और Google Play स्टूडियो
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI और रिलीज़)
 
-दो स्वचालित वर्कफ़्लो **3 रनर** पर **macOS (ARM64 और Intel)**, **Windows (x64)** और **Linux (x64)** बिल्ड बनाते हैं:
+दो स्वचालित वर्कफ़्लो **4 समानांतर रनर** पर **macOS (ARM64 और Intel)**, **Windows (x64)** और **Linux (x64)** बिल्ड बनाते हैं:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: `main` पर पुश, Pull Request और `workflow_dispatch` पर चलता है।
   - `lint-and-test`: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` और `cargo test -p shipapp-app --locked` चलाता है।

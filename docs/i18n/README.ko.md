@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — GPUI 기반 App Store & Google Play 스튜디오
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & 릴리스)
 
-두 개의 자동화 워크플로가 **3개 러너**에서 **macOS (ARM64 & Intel)**, **Windows (x64)**, **Linux (x64)** 빌드를 수행합니다:
+두 개의 자동화 워크플로가 **4개 병렬 러너**에서 **macOS (ARM64 & Intel)**, **Windows (x64)**, **Linux (x64)** 빌드를 수행합니다:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: `main` 푸시, Pull Request, `workflow_dispatch`에서 실행됩니다.
   - `lint-and-test`: `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked`, `cargo test -p shipapp-app --locked`를 실행합니다.

@@ -1,0 +1,189 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Primary Cosmic Indigo-to-Violet Studio Backdrop -->
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F0B2E"/>
+      <stop offset="42%" stop-color="#27146C"/>
+      <stop offset="78%" stop-color="#5B21B6"/>
+      <stop offset="100%" stop-color="#7C3AED"/>
+    </linearGradient>
+
+    <!-- Upper-Right Launch Sky-Cyan Nebula -->
+    <radialGradient id="glow-cyan" cx="810" cy="215" r="540" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.52"/>
+      <stop offset="38%" stop-color="#6366F1" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0F0B2E" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Lower-Left Violet-Magenta Nebula -->
+    <radialGradient id="glow-violet" cx="220" cy="800" r="490" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC" stop-opacity="0.40"/>
+      <stop offset="45%" stop-color="#7C3AED" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0F0B2E" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle Soft Vignette -->
+    <radialGradient id="bg-vignette" cx="512" cy="512" r="720" gradientUnits="userSpaceOnUse">
+      <stop offset="60%" stop-color="#07041A" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#07041A" stop-opacity="0.42"/>
+    </radialGradient>
+
+    <!-- Center Energy Halo Behind Ship -->
+    <radialGradient id="ship-halo" cx="520" cy="500" r="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="50%" stop-color="#8B5CF6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Origami Rocket Facet Gradients -->
+    <linearGradient id="wing-upper" x1="742" y1="262" x2="235" y2="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#F8F7FF"/>
+      <stop offset="100%" stop-color="#E0E7FF"/>
+    </linearGradient>
+
+    <linearGradient id="wing-lower" x1="742" y1="262" x2="515" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F5F3FF"/>
+      <stop offset="48%" stop-color="#C7D2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+
+    <linearGradient id="keel-upper" x1="742" y1="262" x2="365" y2="650" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3730A3"/>
+      <stop offset="55%" stop-color="#4C1D95"/>
+      <stop offset="100%" stop-color="#2E1065"/>
+    </linearGradient>
+
+    <linearGradient id="keel-lower" x1="742" y1="262" x2="435" y2="680" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8"/>
+      <stop offset="45%" stop-color="#6D28D9"/>
+      <stop offset="100%" stop-color="#4C1D95"/>
+    </linearGradient>
+
+    <linearGradient id="wing-rim" x1="742" y1="262" x2="240" y2="516" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- S-Curve Slipstream Ribbon Gradient -->
+    <linearGradient id="trail-grad" x1="425" y1="600" x2="180" y2="835" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="22%" stop-color="#22D3EE"/>
+      <stop offset="62%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#C084FC" stop-opacity="0.88"/>
+    </linearGradient>
+
+    <linearGradient id="trail-glow-grad" x1="425" y1="600" x2="180" y2="835" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.9"/>
+      <stop offset="55%" stop-color="#6366F1" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0"/>
+    </linearGradient>
+
+    <radialGradient id="thruster-spark" cx="404" cy="616" r="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="32%" stop-color="#67E8F9" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- AI Sparkle Gradients -->
+    <linearGradient id="sparkle-a" x1="230" y1="220" x2="335" y2="325" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="sparkle-b" x1="720" y1="680" x2="790" y2="755" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F0F9FF"/>
+      <stop offset="100%" stop-color="#C4B5FD"/>
+    </linearGradient>
+
+    <!-- Subtle Vector Soft Blurs (SVG 1.1 compatible in both rsvg-convert and resvg) -->
+    <filter id="soft-blur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <filter id="ship-shadow" x="-25%" y="-25%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="26" stdDeviation="24" flood-color="#07041A" flood-opacity="0.52"/>
+    </filter>
+    <filter id="sparkle-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <!-- Full-Bleed Cosmic Canvas -->
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#bg-grad)"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#glow-cyan)"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#glow-violet)"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#ship-halo)"/>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#bg-vignette)"/>
+
+  <!-- Precision Studio Orbital Arcs -->
+  <g fill="none" stroke-linecap="round">
+    <circle cx="512" cy="512" r="372" stroke="#FFFFFF" stroke-opacity="0.075" stroke-width="2.5"/>
+    <circle cx="512" cy="512" r="292" stroke="#C4B5FD" stroke-opacity="0.11" stroke-width="2.5"
+            stroke-dasharray="14 20" transform="rotate(-18 512 512)"/>
+    <!-- Subtle diagonal guide shimmer -->
+    <line x1="168" y1="856" x2="862" y2="162" stroke="#7DD3FC" stroke-opacity="0.08" stroke-width="2"/>
+  </g>
+
+  <!-- Subtle Background Star Dust -->
+  <g fill="#E0F2FE">
+    <circle cx="195" cy="390" r="4" opacity="0.45"/>
+    <circle cx="385" cy="200" r="3.5" opacity="0.40"/>
+    <circle cx="835" cy="410" r="4" opacity="0.42"/>
+    <circle cx="672" cy="818" r="3.5" opacity="0.38"/>
+    <circle cx="485" cy="842" r="3" opacity="0.35"/>
+    <circle cx="808" cy="568" r="3" opacity="0.32"/>
+  </g>
+
+  <!-- Sweeping "S"-Curve Slipstream Ribbon (Glow Layer) -->
+  <g filter="url(#soft-blur)" opacity="0.82">
+    <path d="M 418 608 C 362 666, 392 732, 318 758 C 266 776, 224 776, 178 824 C 242 798, 292 802, 344 780 C 424 746, 398 674, 444 630 Z"
+          fill="url(#trail-glow-grad)"/>
+  </g>
+
+  <!-- Sweeping "S"-Curve Slipstream Ribbon (Crisp Tapered Foreground) -->
+  <path d="M 426 600
+           C 356 664, 384 734, 306 762
+           C 256 780, 214 780, 176 824
+           C 214 762, 258 750, 300 730
+           C 350 706, 332 648, 386 588 Z"
+        fill="url(#trail-grad)"/>
+  <!-- Secondary Thin Echo Streamline -->
+  <path d="M 454 644 C 414 694, 412 752, 348 790 C 314 810, 276 820, 236 838"
+        fill="none" stroke="#7DD3FC" stroke-width="5.5" stroke-linecap="round" opacity="0.45"/>
+
+  <!-- Bright Thruster Ignition Flare tucked at keel exit -->
+  <circle cx="404" cy="616" r="72" fill="url(#thruster-spark)"/>
+
+  <!-- Sculpted 4-Facet Origami Launch Ship -->
+  <g filter="url(#ship-shadow)">
+    <!-- Inner Upper-Keel Shadow Fold -->
+    <polygon points="742,262 392,554 384,644" fill="url(#keel-upper)"/>
+    <!-- Inner Lower-Keel Mid-Violet Fold -->
+    <polygon points="742,262 384,644 476,638" fill="url(#keel-lower)"/>
+    <!-- Upper Luminous White Wing -->
+    <polygon points="742,262 232,512 392,554" fill="url(#wing-upper)"/>
+    <!-- Lower Cool Ice-Sky Wing -->
+    <polygon points="742,262 476,638 518,792" fill="url(#wing-lower)"/>
+
+    <!-- Crisp Specular Fold Edges for Maximum Small-Size Legibility -->
+    <polyline points="232,512 742,262 518,792" fill="none" stroke="url(#wing-rim)" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <line x1="742" y1="262" x2="392" y2="554" stroke="#E0E7FF" stroke-width="2.5" stroke-opacity="0.72" stroke-linecap="round"/>
+    <line x1="742" y1="262" x2="476" y2="638" stroke="#FFFFFF" stroke-width="2.5" stroke-opacity="0.58" stroke-linecap="round"/>
+    <line x1="742" y1="262" x2="384" y2="644" stroke="#C4B5FD" stroke-width="2" stroke-opacity="0.45" stroke-linecap="round"/>
+  </g>
+
+  <!-- Crisp 4-Point AI Sparkle Stars -->
+  <!-- Primary Sparkle (Upper-Left) -->
+  <g filter="url(#sparkle-glow)" opacity="0.65">
+    <path d="M 282 216 Q 286 266 336 270 Q 286 274 282 324 Q 278 274 228 270 Q 278 266 282 216 Z" fill="#67E8F9"/>
+  </g>
+  <path d="M 282 216 Q 286 266 336 270 Q 286 274 282 324 Q 278 274 228 270 Q 278 266 282 216 Z" fill="url(#sparkle-a)"/>
+
+  <!-- Secondary Sparkle (Lower-Right) -->
+  <g filter="url(#sparkle-glow)" opacity="0.50">
+    <path d="M 754 676 Q 757 708 789 711 Q 757 714 754 746 Q 751 714 719 711 Q 751 708 754 676 Z" fill="#C4B5FD"/>
+  </g>
+  <path d="M 754 676 Q 757 708 789 711 Q 757 714 754 746 Q 751 714 719 711 Q 751 708 754 676 Z" fill="url(#sparkle-b)"/>
+
+  <!-- Tiny Accent Star near nose -->
+  <path d="M 608 216 Q 610 232 626 234 Q 610 236 608 252 Q 606 236 590 234 Q 606 232 608 216 Z" fill="#FFFFFF" opacity="0.92"/>
+</svg>

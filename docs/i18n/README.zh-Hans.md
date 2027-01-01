@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — 基于 GPUI 的 App Store 与 Google Play 素材工作室
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions（CI 与发布）
 
-两条自动化工作流在 **3 类运行器**上构建 **macOS（ARM64 与 Intel）**、**Windows（x64）** 和 **Linux（x64）** 产物：
+两条自动化工作流在 **4 个并行运行器**上构建 **macOS（ARM64 与 Intel）**、**Windows（x64）** 和 **Linux（x64）** 产物：
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**：在推送到 `main`、Pull Request 以及 `workflow_dispatch` 时触发。
   - `lint-and-test`：运行 `cargo clippy --workspace --all-targets -- -D warnings`、`cargo test -p shipapp-core --release --locked`、`cargo test -p shipapp-mcp --locked` 与 `cargo test -p shipapp-app --locked`。

@@ -30,6 +30,13 @@ Tải gói nén dành cho nền tảng của bạn từ **GitHub Releases** (m�
 - **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` và `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` và `shipapp-mcp`).
 
+> [!NOTE]
+> **macOS Gatekeeper ("ShipApp is damaged and can't be opened")**: Các bản phát hành dựng khi chưa cấu hình Apple Developer ID & Notarization được ký ad-hoc. Nếu macOS hiện cảnh báo này sau khi tải về, hãy gỡ cờ quarantine một lần bằng Terminal:
+> ```bash
+> xattr -cr /Applications/ShipApp.app
+> xattr -cr /path/to/shipapp-mcp
+> ```
+
 ### Tùy chọn B: Biên dịch từ mã nguồn
 Yêu cầu: bộ công cụ Rust (edition 2024, đã kiểm thử với `rustc 1.100`).
 - **Linux (Ubuntu/Debian)**:

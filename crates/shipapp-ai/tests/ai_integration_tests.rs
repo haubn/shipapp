@@ -138,6 +138,102 @@ where
     (base_url, recorded)
 }
 
+async fn spawn_mock_http_with_headers<F>(handler: F) -> (String, Arc<Mutex<Vec<RecordedReq>>>)
+where
+    F: Fn(&RecordedReq) -> (u16, Vec<(&'static str, String)>, String) + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://127.0.0.1:{}", addr.port());
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let recorded_c = recorded.clone();
+    let handler = Arc::new(handler);
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let rec = recorded_c.clone();
+            let h = handler.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 65536];
+                let mut total = 0usize;
+                let header_end = loop {
+                    if total >= buf.len() {
+                        buf.resize(buf.len() * 2, 0);
+                    }
+                    let Ok(n) = stream.read(&mut buf[total..]).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    total += n;
+                    if let Some(pos) = buf[..total].windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+                let mut lines = head.split("\r\n");
+                let req_line = lines.next().unwrap_or("");
+                let mut parts = req_line.split_whitespace();
+                let method = parts.next().unwrap_or("").to_string();
+                let path_and_query = parts.next().unwrap_or("").to_string();
+                let mut headers = HashMap::new();
+                let mut content_length = 0usize;
+                for line in lines {
+                    if let Some((k, v)) = line.split_once(':') {
+                        let key = k.trim().to_ascii_lowercase();
+                        let val = v.trim().to_string();
+                        if key == "content-length" {
+                            content_length = val.parse().unwrap_or(0);
+                        }
+                        headers.insert(key, val);
+                    }
+                }
+                let mut body = buf[header_end..total].to_vec();
+                while body.len() < content_length {
+                    let mut tmp = vec![0u8; (content_length - body.len()).min(8192)];
+                    let Ok(n) = stream.read(&mut tmp).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    body.extend_from_slice(&tmp[..n]);
+                }
+                body.truncate(content_length);
+                let req = RecordedReq {
+                    method,
+                    path_and_query,
+                    headers,
+                    body: String::from_utf8_lossy(&body).to_string(),
+                };
+                rec.lock().await.push(req.clone());
+                let (status, extra_headers, resp_body) = h(&req);
+                let reason = match status {
+                    200 => "OK",
+                    400 => "Bad Request",
+                    429 => "Too Many Requests",
+                    _ => "OK",
+                };
+                let mut resp = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    resp_body.len()
+                );
+                for (k, v) in extra_headers {
+                    resp.push_str(&format!("{k}: {v}\r\n"));
+                }
+                resp.push_str("\r\n");
+                resp.push_str(&resp_body);
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    (base_url, recorded)
+}
+
 #[test]
 fn config_redacts_secrets_and_saves_with_0600_on_unix() {
     let mut cfg = AiConfig::for_provider(AiProviderKind::OpenAi);
@@ -738,4 +834,775 @@ fn localized_seo_sanitizer_translation_and_image_pack() {
         let _ = std::fs::remove_dir_all(&pack_dir);
     });
 }
+
+#[test]
+fn router_round_robin_and_automatic_429_failover_with_cooldown() {
+    run_async(async {
+        let hits_a = Arc::new(AtomicUsize::new(0));
+        let hits_a_c = hits_a.clone();
+        let (url_a, _) = spawn_mock_http(move |_req| {
+            let n = hits_a_c.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                // First call hits 429 rate limit
+                (
+                    429,
+                    json!({ "error": { "message": "Rate limit exceeded (RPM)" } }).to_string(),
+                )
+            } else {
+                (
+                    200,
+                    json!({
+                        "choices": [{ "message": { "content": "from-acct-a" } }]
+                    })
+                    .to_string(),
+                )
+            }
+        })
+        .await;
+
+        let hits_b = Arc::new(AtomicUsize::new(0));
+        let hits_b_c = hits_b.clone();
+        let (url_b, _) = spawn_mock_http(move |_req| {
+            hits_b_c.fetch_add(1, Ordering::SeqCst);
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "from-acct-b" } }]
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![
+                shipapp_ai::AiAccount {
+                    id: "acct-a".into(),
+                    label: "Free A".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "key-a".into(),
+                    base_url: url_a,
+                    model: "free-model-a".into(),
+                    image_model: String::new(),
+                    proxy_url: None,
+                    enabled: true,
+                    priority: 10,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+                shipapp_ai::AiAccount {
+                    id: "acct-b".into(),
+                    label: "Free B".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "key-b".into(),
+                    base_url: url_b,
+                    model: "free-model-b".into(),
+                    image_model: String::new(),
+                    proxy_url: None,
+                    enabled: true,
+                    priority: 10,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+            ],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "combo-free".into(),
+                name: "Combo Free".into(),
+                strategy: shipapp_ai::RoutingStrategy::FreeFirstRoundRobin,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 4,
+                enabled: true,
+            }],
+            active_combo_model: Some("combo-free".into()),
+            ..Default::default()
+        };
+
+        let router = shipapp_ai::AiRouter::new(cfg);
+        let msgs = [shipapp_ai::ChatMessage::user("hi")];
+        let opts = shipapp_ai::ChatOptions::default();
+
+        // Call 1: hits acct-a -> 429 -> automatically fails over to acct-b!
+        let r1 = router.chat(Some("combo-free"), &msgs, &opts).await.unwrap();
+        assert_eq!(r1.content, "from-acct-b");
+        assert_eq!(r1.account_id, "acct-b");
+        assert_eq!(r1.failover_attempts, 2);
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+
+        // Call 2: acct-a is now in cooldown, so it goes straight to acct-b without wasting a call
+        let r2 = router.chat(Some("combo-free"), &msgs, &opts).await.unwrap();
+        assert_eq!(r2.account_id, "acct-b");
+        assert_eq!(r2.failover_attempts, 1);
+        assert_eq!(hits_a.load(Ordering::SeqCst), 1);
+
+        // Reset cooldowns -> round-robin can use acct-a again
+        router.reset_cooldowns();
+        let snap = router.status_snapshot();
+        assert_eq!(snap.healthy_accounts, 2);
+        let mut saw_a = false;
+        for _ in 0..3 {
+            let r = router.chat(Some("combo-free"), &msgs, &opts).await.unwrap();
+            if r.account_id == "acct-a" {
+                saw_a = true;
+                break;
+            }
+        }
+        assert!(saw_a, "expected round-robin to call acct-a after cooldown reset");
+    });
+}
+
+#[test]
+fn router_proactive_rpm_cap_and_proxy_routing() {
+    run_async(async {
+        let (proxy_url, proxy_reqs) = spawn_mock_http(|req| {
+            // Verify HTTP proxy received absolute target URL + Proxy-Authorization header
+            if req.path_and_query.starts_with("http://") {
+                (
+                    200,
+                    json!({
+                        "choices": [{ "message": { "content": "via-proxy" } }]
+                    })
+                    .to_string(),
+                )
+            } else {
+                (400, json!({ "error": { "message": "not proxied" } }).to_string())
+            }
+        })
+        .await;
+
+        let (fallback_url, _) = spawn_mock_http(|_req| {
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "via-fallback" } }]
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let auth_proxy = proxy_url.replace("http://", "http://alice:secretpw@");
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![
+                shipapp_ai::AiAccount {
+                    id: "proxied-1".into(),
+                    label: "Proxied Free".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "key-p".into(),
+                    base_url: "http://upstream-target.local/v1".into(),
+                    model: "m1".into(),
+                    image_model: String::new(),
+                    proxy_url: Some(auth_proxy),
+                    enabled: true,
+                    priority: 1,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 1, // Cap at 1 req/min!
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+                shipapp_ai::AiAccount {
+                    id: "backup-2".into(),
+                    label: "Backup Local".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Local,
+                    api_key: "key-b".into(),
+                    base_url: fallback_url,
+                    model: "m2".into(),
+                    image_model: String::new(),
+                    proxy_url: None,
+                    enabled: true,
+                    priority: 20,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+            ],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "rpm-combo".into(),
+                name: "RPM Combo".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 4,
+                enabled: true,
+            }],
+            ..Default::default()
+        };
+
+        let router = shipapp_ai::AiRouter::new(cfg);
+        let msgs = [shipapp_ai::ChatMessage::user("test proxy")];
+        let opts = shipapp_ai::ChatOptions::default();
+
+        // First call routes through authenticated HTTP proxy and masks creds in proxy_hint
+        let r1 = router.chat(Some("rpm-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r1.content, "via-proxy");
+        let hint = r1.proxy_hint.unwrap();
+        assert!(!hint.contains("secretpw"));
+        assert!(hint.contains("***"));
+        let recorded = proxy_reqs.lock().await;
+        assert_eq!(recorded.len(), 1);
+        assert!(recorded[0].path_and_query.starts_with("http://upstream-target.local/v1/chat/completions"));
+        assert!(recorded[0].headers.contains_key("proxy-authorization"));
+        drop(recorded);
+
+        // Second call sees proxied-1 at RPM 1/1 and proactively jumps to backup-2
+        let r2 = router.chat(Some("rpm-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r2.content, "via-fallback");
+        assert_eq!(r2.account_id, "backup-2");
+
+        // SOCKS proxy URLs are rejected clearly
+        let err = shipapp_ai::AiClient::from_account(
+            &shipapp_ai::AiAccount {
+                id: "s".into(),
+                label: "s".into(),
+                provider: AiProviderKind::OpenAiCompatible,
+                tier: shipapp_ai::AccountTier::Free,
+                api_key: "k".into(),
+                base_url: "https://example.com/v1".into(),
+                model: "m".into(),
+                image_model: String::new(),
+                proxy_url: Some("socks5://127.0.0.1:1080".into()),
+                enabled: true,
+                priority: 10,
+                weight: 1,
+                cooldown_secs: 60,
+                rpm_limit: 0,
+                rpd_limit: 0,
+                quota: Default::default(),
+                    notes: String::new(),
+            },
+            None,
+            None,
+            0.7,
+        )
+        .err()
+        .unwrap();
+        assert!(err.to_string().contains("SOCKS"));
+    });
+}
+
+#[test]
+fn local_openai_gateway_models_chat_streaming_auth_and_failover() {
+    run_async(async {
+        let (limited_url, _) = spawn_mock_http(|_req| {
+            (
+                429,
+                json!({ "error": { "message": "quota exceeded" } }).to_string(),
+            )
+        })
+        .await;
+        let (ok_url, _) = spawn_mock_http(|_req| {
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "Hello from local ShipApp gateway!" } }]
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let token = shipapp_ai::generate_gateway_token();
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![
+                shipapp_ai::AiAccount {
+                    id: "lim-1".into(),
+                    label: "Limited".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "k1".into(),
+                    base_url: limited_url,
+                    model: "m-lim".into(),
+                    image_model: String::new(),
+                    proxy_url: None,
+                    enabled: true,
+                    priority: 1,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+                shipapp_ai::AiAccount {
+                    id: "ok-2".into(),
+                    label: "Healthy".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "k2".into(),
+                    base_url: ok_url,
+                    model: "m-ok".into(),
+                    image_model: String::new(),
+                    proxy_url: None,
+                    enabled: true,
+                    priority: 2,
+                    weight: 1,
+                    cooldown_secs: 60,
+                    rpm_limit: 0,
+                    rpd_limit: 0,
+                    quota: Default::default(),
+                    notes: String::new(),
+                },
+            ],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "shipapp-free-auto".into(),
+                name: "Free Auto".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 4,
+                enabled: true,
+            }],
+            active_combo_model: Some("shipapp-free-auto".into()),
+            gateway: shipapp_ai::LocalGatewayConfig {
+                bind_host: "127.0.0.1".into(),
+                port,
+                require_auth: true,
+                api_key: token.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let router = Arc::new(shipapp_ai::AiRouter::new(cfg));
+        let handle = shipapp_ai::start_gateway(router).await.unwrap();
+        let base = handle.local_base_url();
+        let http = reqwest::Client::new();
+
+        // 1. Unauthorized without token
+        let unauth = http.get(format!("{base}/models")).send().await.unwrap();
+        assert_eq!(unauth.status().as_u16(), 401);
+
+        // 2. Authorized /v1/models lists combo + accounts
+        let models_resp = http
+            .get(format!("{base}/models"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(models_resp.status().as_u16(), 200);
+        let models_json: Value = models_resp.json().await.unwrap();
+        let ids: Vec<&str> = models_json["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["id"].as_str())
+            .collect();
+        assert!(ids.contains(&"shipapp-free-auto"));
+        assert!(ids.contains(&"account:ok-2"));
+
+        // 3. Non-streaming chat triggers 429 failover -> ok-2 and emits X-ShipApp-* headers
+        let chat_resp = http
+            .post(format!("{base}/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "messages": [{ "role": "user", "content": "hello" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chat_resp.status().as_u16(), 200);
+        assert_eq!(
+            chat_resp.headers().get("x-shipapp-account").unwrap().to_str().unwrap(),
+            "ok-2"
+        );
+        let chat_json: Value = chat_resp.json().await.unwrap();
+        assert_eq!(
+            chat_json["choices"][0]["message"]["content"].as_str().unwrap(),
+            "Hello from local ShipApp gateway!"
+        );
+
+        // 4. Streaming SSE returns chunks + data: [DONE]
+        let sse_resp = http
+            .post(format!("{base}/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "stream": true,
+                "messages": [{ "role": "user", "content": "stream" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sse_resp.status().as_u16(), 200);
+        let sse_text = sse_resp.text().await.unwrap();
+        assert!(sse_text.contains("chat.completion.chunk"));
+        assert!(sse_text.contains("Hello from local ShipApp gateway!"));
+        assert!(sse_text.contains("data: [DONE]"));
+
+        // 5. Status snapshot contains zero raw API keys
+        let st_text = http
+            .get(format!("{base}/router/status"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!st_text.contains("k1"));
+        assert!(!st_text.contains("k2"));
+        assert!(!st_text.contains(&token));
+
+        handle.stop();
+    });
+}
+
+#[test]
+fn config_redacts_account_keys_and_proxy_passwords_and_preserves_legacy_json() {
+    let path = unique_temp_path("legacy_router.json");
+    let legacy = json!({
+        "provider": "gemini",
+        "api_key": "AIzaSySecretLegacyKey1234",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "model": "gemini-2.5-flash"
+    });
+    std::fs::write(&path, serde_json::to_string_pretty(&legacy).unwrap()).unwrap();
+    let loaded = load_ai_config_from_path(&path).unwrap().unwrap();
+    assert_eq!(loaded.provider, AiProviderKind::Gemini);
+    assert!(!loaded.use_router);
+    assert!(loaded.accounts.is_empty());
+    assert_eq!(loaded.gateway.port, 8787);
+
+    let mut cfg = loaded;
+    cfg.use_router = true;
+    cfg.accounts.push(shipapp_ai::AiAccount {
+        id: "gem-1".into(),
+        label: "Gemini Free #1".into(),
+        provider: AiProviderKind::Gemini,
+        tier: shipapp_ai::AccountTier::Free,
+        api_key: "AIzaSySuperSecretAccountKey9999".into(),
+        base_url: "https://generativelanguage.googleapis.com/v1beta".into(),
+        model: "gemini-2.5-flash".into(),
+        image_model: "imagen-3.0-generate-002".into(),
+        proxy_url: Some("http://proxyuser:UltraSecretPass@10.0.0.5:8080".into()),
+        enabled: true,
+        priority: 10,
+        weight: 2,
+        cooldown_secs: 60,
+        rpm_limit: 10,
+        rpd_limit: 250,
+        quota: Default::default(),
+                    notes: String::new(),
+    });
+    cfg.gateway.api_key = "shipapp-gw-supersecret".into();
+    cfg.gateway.require_auth = true;
+    save_ai_config_to_path(&path, &cfg).unwrap();
+
+    let dbg = format!("{cfg:?}");
+    let status = serde_json::to_string(&cfg.status_json()).unwrap();
+    for secret in [
+        "AIzaSySecretLegacyKey1234",
+        "AIzaSySuperSecretAccountKey9999",
+        "UltraSecretPass",
+        "shipapp-gw-supersecret",
+    ] {
+        assert!(!dbg.contains(secret), "Debug leaked {secret}");
+        assert!(!status.contains(secret), "status_json leaked {secret}");
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn quota_token_budget_enforcement_failover_persistence_and_reset() {
+    run_async(async {
+        let ledger_path = unique_temp_path("quota_ledger.json");
+        let (url_a, _) = spawn_mock_http_with_headers(|_req| {
+            let hdrs = vec![
+                ("x-ratelimit-limit-requests", "100".into()),
+                ("x-ratelimit-remaining-requests", "99".into()),
+                ("x-ratelimit-limit-tokens", "10000".into()),
+                ("x-ratelimit-remaining-tokens", "9100".into()),
+                ("x-ratelimit-reset-requests", "1m0s".into()),
+            ];
+            let body = json!({
+                "choices": [{ "message": { "content": "ok-a" } }],
+                "usage": {
+                    "prompt_tokens": 500,
+                    "completion_tokens": 400,
+                    "total_tokens": 900
+                }
+            })
+            .to_string();
+            (200, hdrs, body)
+        })
+        .await;
+
+        let (url_b, _) = spawn_mock_http(|_req| {
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "ok-b" } }],
+                    "usage": {
+                        "prompt_tokens": 100,
+                        "completion_tokens": 50,
+                        "total_tokens": 150
+                    }
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![
+                shipapp_ai::AiAccount {
+                    id: "acct-a".into(),
+                    label: "Metered A".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "key-a".into(),
+                    base_url: url_a,
+                    model: "m-a".into(),
+                    priority: 1,
+                    quota: shipapp_ai::AccountQuota {
+                        tpd_limit: 1000, // 900/1000 -> 90% warning on call 1
+                        daily_budget_usd: 0.01,
+                        cost_per_1m_input_usd: 2.0,   // 500 tok => $0.001
+                        cost_per_1m_output_usd: 10.0, // 400 tok => $0.004 => total $0.005
+                        warn_threshold_pct: 80,
+                        enforce_limits: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                shipapp_ai::AiAccount {
+                    id: "acct-b".into(),
+                    label: "Backup B".into(),
+                    provider: AiProviderKind::OpenAiCompatible,
+                    tier: shipapp_ai::AccountTier::Free,
+                    api_key: "key-b".into(),
+                    base_url: url_b,
+                    model: "m-b".into(),
+                    priority: 10,
+                    quota: shipapp_ai::AccountQuota {
+                        tpd_limit: 100,
+                        enforce_limits: false, // monitor-only
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "quota-combo".into(),
+                name: "Quota Combo".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 4,
+                enabled: true,
+            }],
+            active_combo_model: Some("quota-combo".into()),
+            ..Default::default()
+        };
+
+        let metrics = Arc::new(shipapp_ai::SharedRouterMetrics::with_persistence(
+            ledger_path.clone(),
+        ));
+        let router = shipapp_ai::AiRouter::with_shared_metrics(cfg.clone(), metrics);
+        let msgs = [shipapp_ai::ChatMessage::user("hello quota")];
+        let opts = shipapp_ai::ChatOptions::default();
+
+        // Call 1: succeeds on acct-a (900/1000 tokens => 90% warning, $0.005 cost, headers captured)
+        let r1 = router.chat(Some("quota-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r1.account_id, "acct-a");
+        assert_eq!(r1.usage.total_tokens, 900);
+        assert!(!r1.usage.estimated);
+        assert!((r1.estimated_cost_usd - 0.005).abs() < 1e-6);
+        assert!(r1.quota_usage_pct >= 89.9);
+
+        let snap1 = router.quota_snapshot();
+        let qa1 = snap1.accounts.iter().find(|a| a.id == "acct-a").unwrap();
+        assert_eq!(qa1.alert_level, shipapp_ai::QuotaAlertLevel::Warning);
+        assert_eq!(
+            qa1.provider_rate_limits.as_ref().unwrap().remaining_tokens,
+            Some(9100)
+        );
+
+        // Call 2: succeeds on acct-a -> hits 1800/1000 TPD -> Exceeded
+        let r2 = router.chat(Some("quota-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r2.account_id, "acct-a");
+
+        // Call 3: acct-a is enforced & exceeded -> proactively fails over to acct-b
+        let r3 = router.chat(Some("quota-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r3.account_id, "acct-b");
+        assert_eq!(r3.failover_attempts, 1);
+
+        // Call 4: acct-b is 150/100 TPD, yet enforce_limits=false (monitor-only) -> still allowed!
+        let r4 = router.chat(Some("quota-combo"), &msgs, &opts).await.unwrap();
+        assert_eq!(r4.account_id, "acct-b");
+        let snap2 = router.quota_snapshot();
+        let qb2 = snap2.accounts.iter().find(|a| a.id == "acct-b").unwrap();
+        assert_eq!(qb2.alert_level, shipapp_ai::QuotaAlertLevel::Exceeded);
+        assert!(!qb2.enforce_limits);
+
+        // Persistence round-trip into a brand-new SharedRouterMetrics
+        let reloaded_metrics = Arc::new(shipapp_ai::SharedRouterMetrics::with_persistence(
+            ledger_path.clone(),
+        ));
+        let reloaded_router = shipapp_ai::AiRouter::with_shared_metrics(cfg, reloaded_metrics);
+        let rsnap = reloaded_router.quota_snapshot();
+        let rqa = rsnap.accounts.iter().find(|a| a.id == "acct-a").unwrap();
+        assert_eq!(rqa.day_requests, 2);
+        assert_eq!(rqa.day_tokens, 1800);
+        assert!((rqa.day_cost_usd - 0.01).abs() < 1e-6);
+
+        // Daily reset clears day counters while preserving monthly & lifetime totals
+        reloaded_router.reset_quota(Some("acct-a"), shipapp_ai::QuotaResetScope::Daily);
+        let after_rst = reloaded_router.quota_snapshot();
+        let rqa_rst = after_rst.accounts.iter().find(|a| a.id == "acct-a").unwrap();
+        assert_eq!(rqa_rst.day_requests, 0);
+        assert_eq!(rqa_rst.day_tokens, 0);
+        assert_eq!(rqa_rst.month_requests, 2);
+        assert_eq!(rqa_rst.month_tokens, 1800);
+        assert_eq!(rqa_rst.lifetime_tokens, 1800);
+
+        let _ = std::fs::remove_file(&ledger_path);
+    });
+}
+
+#[test]
+fn local_openai_gateway_quota_endpoints_and_real_usage() {
+    run_async(async {
+        let (ok_url, _) = spawn_mock_http(|_req| {
+            (
+                200,
+                json!({
+                    "choices": [{ "message": { "content": "usage check" } }],
+                    "usage": {
+                        "prompt_tokens": 120,
+                        "completion_tokens": 30,
+                        "total_tokens": 150
+                    }
+                })
+                .to_string(),
+            )
+        })
+        .await;
+
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let token = shipapp_ai::generate_gateway_token();
+        let cfg = AiConfig {
+            use_router: true,
+            accounts: vec![shipapp_ai::AiAccount {
+                id: "gw-q-1".into(),
+                label: "GW Quota Account".into(),
+                provider: AiProviderKind::OpenAiCompatible,
+                tier: shipapp_ai::AccountTier::Free,
+                api_key: "super-secret-gw-upstream".into(),
+                base_url: ok_url,
+                model: "m-gw".into(),
+                quota: shipapp_ai::AccountQuota {
+                    tpd_limit: 1000,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }],
+            combo_models: vec![shipapp_ai::ComboModel {
+                id: "shipapp-free-auto".into(),
+                name: "Free Auto".into(),
+                strategy: shipapp_ai::RoutingStrategy::PriorityFailover,
+                free_first: true,
+                targets: vec![],
+                max_failover_attempts: 2,
+                enabled: true,
+            }],
+            active_combo_model: Some("shipapp-free-auto".into()),
+            gateway: shipapp_ai::LocalGatewayConfig {
+                bind_host: "127.0.0.1".into(),
+                port,
+                require_auth: true,
+                api_key: token.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let router = Arc::new(shipapp_ai::AiRouter::new(cfg));
+        let handle = shipapp_ai::start_gateway(router).await.unwrap();
+        let base = handle.local_base_url();
+        let http = reqwest::Client::new();
+
+        let chat_resp = http
+            .post(format!("{base}/chat/completions"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "model": "shipapp-free-auto",
+                "messages": [{ "role": "user", "content": "count tokens" }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(chat_resp.status().as_u16(), 200);
+        assert_eq!(
+            chat_resp
+                .headers()
+                .get("x-shipapp-tokens-used")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "150"
+        );
+        let chat_json: Value = chat_resp.json().await.unwrap();
+        assert_eq!(chat_json["usage"]["prompt_tokens"], 120);
+        assert_eq!(chat_json["usage"]["completion_tokens"], 30);
+        assert_eq!(chat_json["usage"]["total_tokens"], 150);
+
+        let q_resp = http
+            .get(format!("{base}/router/quotas"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(q_resp.status().as_u16(), 200);
+        let q_text = q_resp.text().await.unwrap();
+        assert!(!q_text.contains("super-secret-gw-upstream"));
+        let q_json: Value = serde_json::from_str(&q_text).unwrap();
+        assert_eq!(q_json["total_day_tokens"], 150);
+        assert_eq!(q_json["accounts"][0]["tpd_limit"], 1000);
+
+        let rst_resp = http
+            .post(format!("{base}/router/quotas/reset"))
+            .bearer_auth(&token)
+            .json(&json!({ "account_id": "gw-q-1", "scope": "daily" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(rst_resp.status().as_u16(), 200);
+        let rst_json: Value = rst_resp.json().await.unwrap();
+        assert_eq!(rst_json["ok"], true);
+        assert_eq!(rst_json["quotas"]["total_day_tokens"], 0);
+        assert_eq!(rst_json["quotas"]["accounts"][0]["lifetime_tokens"], 150);
+
+        handle.stop();
+    });
+}
+
+
 

@@ -140,3 +140,100 @@ When running `shipapp-mcp` (or `shipapp mcp`), 9 AI tools are exposed alongside 
 | `ai_autopublish_to_stores` | End-to-end AI SEO + per-locale image + validation + Fastlane export + Google Play & App Store Connect auto-updater. | `dry_run=true`, `commit_google_play=false` |
 
 Plus resource **`shipapp://ai/setup-guide`** and prompt **`ai_localize_and_publish`**. See **[docs/MCP.md](MCP.md)** for full MCP client configuration.
+
+---
+
+## 6. Multi-Account Router, Free-Tier Pool, Proxy & Local OpenAI Gateway
+
+`shipapp-ai` includes a built-in **Smart Router** and **OpenAI-compatible Local / Public-LAN HTTP Gateway** (zero extra dependencies — pure `tokio` + `reqwest` + `rustls`):
+
+### Free-Tier Quick-Add Presets (`shipapp ai presets`)
+
+| Preset ID | Provider | Default Model | Tier | RPM / RPD Cap | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `gemini_free` | Gemini | `gemini-2.5-flash` | `free` | 10 / 250 | Google AI Studio free tier (supports `imagen-3.0-generate-002`) |
+| `gemini_lite_free` | Gemini | `gemini-2.5-flash-lite` | `free` | 15 / 1000 | High-RPD free Gemini model |
+| `groq_free` | OpenAI-Compatible | `llama-3.3-70b-versatile` | `free` | 25 / 1000 | `https://api.groq.com/openai/v1` |
+| `openrouter_free` | OpenAI-Compatible | `openrouter/free` | `free` | 18 / 200 | `https://openrouter.ai/api/v1` (automatic `:free` pool) |
+| `cerebras_free` | OpenAI-Compatible | `llama-3.3-70b` | `free` | 25 / 1000 | `https://api.cerebras.ai/v1` |
+| `github_models_free` | OpenAI-Compatible | `openai/gpt-4o-mini` | `free` | 10 / 150 | `https://models.github.ai/inference` (`models:read` token) |
+| `mistral_free` | OpenAI-Compatible | `mistral-small-latest` | `free` | 15 / 500 | `https://api.mistral.ai/v1` |
+| `ollama_local` | Ollama | `llama3.2` | `local` | Unlimited | `http://127.0.0.1:11434` (offline fallback, no key) |
+
+### Anti-Ban Proxy & Automatic Failover
+- Assign a dedicated HTTP/HTTPS proxy per account (`http://[user:pass@]host:port` or `https://host:port`), or populate the shared **Global Proxy Pool** and enable rotation (`rotate_proxy_pool: true`).
+- Proxy passwords and API keys are always redacted in `Debug`, `status_json()`, `GET /v1/router/status`, and UI logs.
+- On `429` / `Retry-After`, quota exhaustion (`402` / `RESOURCE_EXHAUSTED` / `insufficient_quota`), auth/ban (`401`/`403`), or transient `5xx`/proxy errors, the router puts that account on cooldown and **immediately retries the next healthy model/account** inside the same request (no manual retry needed).
+- Proactive rolling 60s **RPM** and UTC **RPD** limits skip saturated accounts before calling upstream.
+- Supports virtual **Combo Models** (`shipapp-free-auto` by default) with 4 strategies: `free_first_round_robin`, `round_robin`, `priority_failover`, and `least_used`.
+- *(Note: `socks5://` / `socks4://` proxies are intentionally rejected with a clear message to keep zero external dependencies; use HTTP/HTTPS proxies.)*
+
+### CLI Setup & Local/LAN Server (`shipapp ai serve`)
+
+```bash
+# List all built-in free-first presets
+shipapp ai presets
+
+# Add multiple free accounts with dedicated HTTP proxies
+shipapp ai account-add --preset gemini_free --label "Gemini #1" --api-key "AIza..." --proxy "http://user:pass@proxy1:8080"
+shipapp ai account-add --preset groq_free --label "Groq #1" --api-key "gsk_..." --proxy "http://user:pass@proxy2:8080"
+shipapp ai account-add --preset openrouter_free --label "OpenRouter #1" --api-key "sk-or-..."
+shipapp ai account-add --preset ollama_local --label "Ollama Fallback"
+
+# Inspect redacted account list & live router config
+shipapp ai accounts
+
+# Create a custom virtual combo model
+shipapp ai combo-save --id my-free-pool --name "Free Fast Combo" --strategy free_first_round_robin --max-retries 8
+
+# Start OpenAI-compatible server on localhost (127.0.0.1:8787)
+shipapp ai serve --port 8787
+
+# Or expose on local LAN (0.0.0.0:8787) protected with a Bearer token
+shipapp ai serve --port 8787 --public-lan --api-key "shipapp-gw-my-secret-token"
+```
+
+### Connecting External Apps (Cursor, Open WebUI, Continue, Python SDK, `curl`)
+- **Base URL**: `http://127.0.0.1:8787/v1` (or `http://<LAN-IP>:8787/v1` with `--public-lan`)
+- **Model**: `shipapp-free-auto` (or any custom combo ID, or `account:<id>` to pin one account)
+- **Endpoints**: `GET /health`, `GET /v1/models`, `POST /v1/chat/completions` (`stream: true` SSE supported), `POST /v1/images/generations`, `GET /v1/router/status`, `POST /v1/router/reset-cooldowns`, `GET /v1/router/quotas`, `POST /v1/router/quotas/reset`
+
+```bash
+curl http://127.0.0.1:8787/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer shipapp-gw-my-secret-token" \
+  -d '{
+    "model": "shipapp-free-auto",
+    "messages": [{"role": "user", "content": "Write 3 App Store taglines"}]
+  }'
+```
+
+### Per-API Quota Management (Requests, Tokens & USD Budgets)
+Each configured account tracks and optionally enforces 8 quota dimensions inside a persistent local ledger (`ai_quota_usage.json`, Unix mode `0600`, UTC daily/monthly rollovers):
+
+- **Request limits**: `RPM` (rolling 60s), `RPD` (UTC day), `monthly_request_limit` (UTC month)
+- **Token limits**: `TPM` (rolling 60s), `TPD` (UTC day), `monthly_token_limit` (UTC month) — parsed from real provider responses (`usage`, `usageMetadata`, `eval_count`) with a 4-chars/token fallback estimate
+- **USD Budgets & pricing**: `daily_budget_usd`, `monthly_budget_usd`, `cost_per_1m_input_usd`, `cost_per_1m_output_usd`, `cost_per_image_usd`
+- **Warning & enforcement**: `warn_threshold_pct` (default `80%`) flags accounts as `warning`; `enforce_limits` (`true` by default) skips saturated accounts and fails over automatically inside the same call, or set `false` (monitor-only) to warn without blocking.
+- **Upstream rate-limit headers**: Captures `x-ratelimit-*` and `anthropic-ratelimit-*` remaining/limit/reset headers for live visibility in the **AI Studio → Quotas** tab.
+- **Gateway headers**: `/v1/chat/completions` emits `X-ShipApp-Tokens-Used` and `X-ShipApp-Quota-Pct` along with real `usage` counts and `shipapp_router.estimated_cost_usd`.
+
+```bash
+# View live & persisted quota usage for all accounts (or one account)
+shipapp ai quotas
+shipapp ai quotas --account gemini-free-1
+
+# Update limits/pricing without touching API key or proxy credentials
+shipapp ai quota-set gemini-free-1 --rpm 10 --rpd 250 --tpd 500000 --daily-budget 0.50 --warn-pct 80
+
+# Monitor-only mode (warn without blocking/failing over)
+shipapp ai quota-set groq-free-1 --tpd 100000 --enforce false
+
+# Reset counters (daily | monthly | all | cooldowns)
+shipapp ai quota-reset --scope daily
+shipapp ai quota-reset --account gemini-free-1 --scope all
+
+# Gateway HTTP API
+curl http://127.0.0.1:8787/v1/router/quotas
+curl -X POST http://127.0.0.1:8787/v1/router/quotas/reset -H "Content-Type: application/json" -d '{"scope":"daily"}'
+```

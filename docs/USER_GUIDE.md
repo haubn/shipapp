@@ -30,6 +30,13 @@ Download the archive for your platform from **GitHub Releases** (every archive i
 - **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` and `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` and `shipapp-mcp`).
 
+> [!NOTE]
+> **macOS Gatekeeper ("ShipApp is damaged and can't be opened")**: Releases built without Apple Developer ID notarization are ad-hoc signed. If macOS displays this warning after downloading, clear the quarantine attribute once in Terminal:
+> ```bash
+> xattr -cr /Applications/ShipApp.app
+> xattr -cr /path/to/shipapp-mcp
+> ```
+
 ### Option B: Build from Source
 Requirements: Rust toolchain (edition 2024, tested with `rustc 1.100`).
 - **Linux (Ubuntu/Debian)**:

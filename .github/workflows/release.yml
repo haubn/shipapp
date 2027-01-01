@@ -24,28 +24,36 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   build:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: macOS (ARM64 + Intel)
+          - name: macOS ARM64
             os: ${{ inputs.macos_runner || 'macos-15-intel' }}
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            cache_key: release-macos
+            target: aarch64-apple-darwin
+            expected_arch: arm64
+            suffix: macos-arm64
+            cache_key: release-macos-arm64
+          - name: macOS Intel
+            os: ${{ inputs.macos_runner || 'macos-15-intel' }}
+            target: x86_64-apple-darwin
+            expected_arch: x86_64
+            suffix: macos-x64
+            cache_key: release-macos-x64
           - name: Windows x64
             os: windows-latest
-            targets: x86_64-pc-windows-msvc
             target: x86_64-pc-windows-msvc
             suffix: windows-x64
             cache_key: release-windows-x64
           - name: Linux x64
             os: ubuntu-latest
-            targets: x86_64-unknown-linux-gnu
             target: x86_64-unknown-linux-gnu
             suffix: linux-x64
             cache_key: release-linux-x64
@@ -64,11 +72,7 @@ jobs:
             VERSION="0.1.0"
           fi
           echo "value=${VERSION}" >> "$GITHUB_OUTPUT"
-          if [[ -n "${{ matrix.suffix }}" ]]; then
-            echo "asset=shipapp-${VERSION}-${{ matrix.suffix }}" >> "$GITHUB_OUTPUT"
-          fi
-          echo "arm64_asset=shipapp-${VERSION}-macos-arm64" >> "$GITHUB_OUTPUT"
-          echo "x64_asset=shipapp-${VERSION}-macos-x64" >> "$GITHUB_OUTPUT"
+          echo "asset=shipapp-${VERSION}-${{ matrix.suffix }}" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -94,82 +98,47 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.targets }}
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.cache_key }}-${{ runner.arch }}
+          cache-on-failure: "true"
 
-      - name: Build release binaries (macOS ARM64 + Intel)
+      - name: Build release binaries (macOS)
         if: runner.os == 'macOS'
         shell: bash
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: |
           set -euo pipefail
-          cargo build --release --locked --target aarch64-apple-darwin -p shipapp-app -p shipapp-mcp
-          cargo build --release --locked --target x86_64-apple-darwin -p shipapp-app -p shipapp-mcp
-          lipo -archs target/aarch64-apple-darwin/release/shipapp | grep -qw arm64
-          lipo -archs target/x86_64-apple-darwin/release/shipapp | grep -qw x86_64
-          lipo -archs target/aarch64-apple-darwin/release/shipapp-mcp | grep -qw arm64
-          lipo -archs target/x86_64-apple-darwin/release/shipapp-mcp | grep -qw x86_64
+          cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app -p shipapp-mcp
+          lipo -archs "target/${{ matrix.target }}/release/shipapp" | grep -qw "${{ matrix.expected_arch }}"
+          lipo -archs "target/${{ matrix.target }}/release/shipapp-mcp" | grep -qw "${{ matrix.expected_arch }}"
 
       - name: Build release binary (Linux / Windows)
         if: runner.os != 'macOS'
         run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app -p shipapp-mcp
 
-      - name: Package macOS app bundles (ARM64 + Intel)
+      - name: Package & sign macOS app bundle
         if: runner.os == 'macOS'
         shell: bash
         env:
+          TARGET: ${{ matrix.target }}
+          ASSET: ${{ steps.version.outputs.asset }}
           VERSION: ${{ steps.version.outputs.value }}
-          ARM64_ASSET: ${{ steps.version.outputs.arm64_asset }}
-          X64_ASSET: ${{ steps.version.outputs.x64_asset }}
-        run: |
-          set -euo pipefail
-          rm -rf dist
-          mkdir -p dist
-          for pair in "aarch64-apple-darwin:${ARM64_ASSET}" "x86_64-apple-darwin:${X64_ASSET}"; do
-            TARGET="${pair%%:*}"
-            ASSET="${pair##*:}"
-            STAGE="dist/stage-${ASSET}"
-            APP_DIR="${STAGE}/ShipApp.app"
-            mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-            cp "target/${TARGET}/release/shipapp" "${APP_DIR}/Contents/MacOS/shipapp"
-            chmod +x "${APP_DIR}/Contents/MacOS/shipapp"
-            cp "target/${TARGET}/release/shipapp-mcp" "${STAGE}/shipapp-mcp"
-            chmod +x "${STAGE}/shipapp-mcp"
-            cat > "${APP_DIR}/Contents/Info.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>ShipApp</string>
-            <key>CFBundleDisplayName</key>
-            <string>ShipApp</string>
-            <key>CFBundleIdentifier</key>
-            <string>vn.haubn.shipapp</string>
-            <key>CFBundleVersion</key>
-            <string>${VERSION}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${VERSION}</string>
-            <key>CFBundleExecutable</key>
-            <string>shipapp</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-            <key>LSMinimumSystemVersion</key>
-            <string>12.0</string>
-          </dict>
-          </plist>
-          EOF
-            cp README.md "${STAGE}/README.md"
-            tar -czf "dist/${ASSET}.tar.gz" -C "${STAGE}" ShipApp.app shipapp-mcp README.md
-            rm -rf "${STAGE}"
-          done
+          WRITE_SHA256: "0"
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: ./scripts/package-macos.sh
 
       - name: Package Linux archive
         if: runner.os == 'Linux'
@@ -185,6 +154,7 @@ jobs:
           chmod +x "$STAGE/shipapp"
           cp "target/${{ matrix.target }}/release/shipapp-mcp" "$STAGE/shipapp-mcp"
           chmod +x "$STAGE/shipapp-mcp"
+          cp "assets/icon/shipapp-icon-512.png" "$STAGE/shipapp.png"
           cp README.md "$STAGE/README.md"
           tar -czf "dist/${ASSET}.tar.gz" -C dist "$ASSET"
 
@@ -199,27 +169,11 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/shipapp.exe" "$stage/shipapp.exe"
           Copy-Item "target/${{ matrix.target }}/release/shipapp-mcp.exe" "$stage/shipapp-mcp.exe"
+          Copy-Item "assets/icon/shipapp-icon.ico" "$stage/shipapp.ico"
           Copy-Item "README.md" "$stage/README.md"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/$env:ASSET.zip" -Force
 
-      - name: Upload macOS ARM64 release artifact
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.version.outputs.arm64_asset }}
-          path: dist/${{ steps.version.outputs.arm64_asset }}.tar.gz
-          if-no-files-found: error
-
-      - name: Upload macOS Intel release artifact
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.version.outputs.x64_asset }}
-          path: dist/${{ steps.version.outputs.x64_asset }}.tar.gz
-          if-no-files-found: error
-
       - name: Upload release artifact
-        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.asset }}
@@ -231,6 +185,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -246,4 +201,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ### macOS Installation Note
+            If this release was built without Apple Developer ID notarization secrets and macOS Gatekeeper shows *"ShipApp is damaged and can't be opened"*, remove the download quarantine flag once in Terminal:
+
+            ```bash
+            xattr -dr com.apple.quarantine /Applications/ShipApp.app
+            ```
           files: release-assets/*

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/icon/shipapp-icon-256.png" alt="ShipApp Logo" width="108" />
+</p>
+
 # ShipApp — استوديو App Store وGoogle Play المبني على GPUI
 
 [![CI](https://github.com/haubn/shipapp/actions/workflows/ci.yml/badge.svg)](https://github.com/haubn/shipapp/actions/workflows/ci.yml)
@@ -159,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (التكامل المستمر والإصدارات)
 
-يبني مسارا عمل تلقائيان نسخًا لأنظمة **macOS (ARM64 وIntel)**، و**Windows (x64)**، و**Linux (x64)** عبر **3 مشغّلات (runners)**:
+يبني مسارا عمل تلقائيان نسخًا لأنظمة **macOS (ARM64 وIntel)**، و**Windows (x64)**، و**Linux (x64)** عبر **4 مشغّلات متوازية (runners)**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: يعمل عند الدفع (push) إلى `main`، وطلبات السحب (Pull Requests)، و`workflow_dispatch`.
   - `lint-and-test`: ينفّذ `cargo clippy --workspace --all-targets -- -D warnings`، و`cargo test -p shipapp-core --release --locked`، و`cargo test -p shipapp-mcp --locked`، و`cargo test -p shipapp-app --locked`.

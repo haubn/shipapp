@@ -443,7 +443,24 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(accent_color_badge())
+                .child(match view.brand_logo.as_ref() {
+                    Some(im) => div()
+                        .size(px(28.0))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(rgba(0xa78bfa55))
+                        .overflow_hidden()
+                        .flex_shrink_0()
+                        .shadow_sm()
+                        .child(
+                            gpui_kit::img(im.clone())
+                                .size(px(28.0))
+                                .rounded_lg()
+                                .flex_shrink_0(),
+                        )
+                        .into_any_element(),
+                    None => accent_color_badge().into_any_element(),
+                })
                 .child(
                     div()
                         .flex()

@@ -1,14 +1,36 @@
 pub mod client;
 pub mod config;
+pub mod gateway;
+pub mod quota;
+pub mod router;
 pub mod workflows;
 
 use std::future::Future;
 use std::sync::OnceLock;
 
-pub use client::{AiClient, GeneratedImage, ImageAspect, extract_json_payload};
+pub use client::{
+    AiClient, ChatMessage, ChatOptions, GeneratedImage, ImageAspect, ProviderRateLimitHeaders,
+    TokenUsage, UpstreamError, extract_json_payload, parse_rate_limit_headers,
+};
 pub use config::{
-    AiConfig, AiProviderKind, ai_config_path, load_ai_config_from_path, mask_secret,
-    save_ai_config, save_ai_config_to_path,
+    AccountQuota, AccountTier, AiAccount, AiConfig, AiProviderKind, ComboModel, ComboTarget,
+    FREE_PRESETS, FreeProviderPreset, LocalGatewayConfig, RoutingStrategy, ai_config_path,
+    ai_quota_path, load_ai_config_from_path, mask_proxy_url, mask_secret, save_ai_config,
+    save_ai_config_to_path,
+};
+pub use gateway::{
+    GatewayHandle, detect_lan_ipv4, generate_gateway_token, start_gateway,
+    start_gateway_background,
+};
+pub use quota::{
+    AccountQuotaSnapshot, AccountQuotaUsage, QuotaAlertLevel, QuotaLedgerFile, QuotaResetScope,
+    QuotaSummarySnapshot, civil_from_days, current_utc_period_keys, days_from_civil,
+    evaluate_quota_status, format_duration_compact, load_quota_ledger, save_quota_ledger,
+    seconds_until_next_utc_day, seconds_until_next_utc_month, utc_period_keys_at,
+};
+pub use router::{
+    AccountHealthSnapshot, AiRouter, FailureKind, RoutedChatResult, RoutedImageResult,
+    RouterStatusSnapshot, SharedRouterMetrics, classify_error, global_router, global_router_state,
 };
 pub use workflows::{
     AsoCopyRequest, AsoCopyResult, BannerCopyDraft, DesignSuggestRequest, DesignSuggestion,
@@ -26,7 +48,7 @@ fn shared_runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(4)
             .enable_all()
             .build()
             .expect("Failed to initialize Tokio runtime for shipapp-ai")
