@@ -4,8 +4,10 @@ use gpui_kit::component::input::Input;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::switch::Switch;
+use gpui_kit::component::WindowExt;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    ClipboardItem, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, rgb, rgba,
 };
 use shipapp_core::{
@@ -16,8 +18,9 @@ use shipapp_core::{
 };
 
 use crate::ui::helpers::{
-    accent_violet_soft, accent_violet_text, action_chip, badge_tag, field_label, icon_btn,
-    pill_chip, section_card, section_header, seg_item, stat_pill, ui_icon,
+    accent_violet_soft, accent_violet_text, action_chip, badge_tag, compact_copy_error_btn,
+    error_banner, field_label, icon_btn, pill_chip, section_card, section_header, seg_item,
+    stat_pill, ui_icon,
 };
 use crate::ui::{ShipAppView, ValidationFilter};
 
@@ -446,7 +449,8 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
             ValidationFilter::IssuesOnly => item.severity != ValidationSeverity::Pass,
             ValidationFilter::PassedOnly => item.severity == ValidationSeverity::Pass,
         })
-        .map(|item| {
+        .enumerate()
+        .map(|(idx, item)| {
             let (icon, fg, bg) = match item.severity {
                 ValidationSeverity::Pass => (
                     "icons/circle-check.svg",
@@ -464,6 +468,9 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                     rgba(0xef44441c),
                 ),
             };
+            let copy_payload = (item.severity != ValidationSeverity::Pass).then(|| {
+                format!("[{}] {}: {}", item.code, item.title(lang), item.detail(lang))
+            });
             div()
                 .flex()
                 .items_start()
@@ -495,6 +502,13 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                 .child(item.detail(lang).to_string()),
                         ),
                 )
+                .when_some(copy_payload, |row, payload| {
+                    row.child(compact_copy_error_btn(
+                        format!("val-issue-copy-{idx}"),
+                        payload,
+                        lang,
+                    ))
+                })
         });
 
     let layout_chips = ExportLayout::ALL.iter().map(|&lay| {
@@ -889,17 +903,16 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                 .flex_col()
                                 .gap_3()
                                 .when_some(view.export_error.clone(), |d, err| {
-                                    d.child(
-                                        div()
-                                            .p_3()
-                                            .rounded_xl()
-                                            .border_1()
-                                            .border_color(rgba(0xef444466))
-                                            .bg(rgba(0xef44441a))
-                                            .text_xs()
-                                            .text_color(rgb(0xf87171))
-                                            .child(err),
-                                    )
+                                    let dismiss = div()
+                                        .id("export-dismiss-err")
+                                        .cursor_pointer()
+                                        .child(ui_icon("icons/x.svg", 13.0, t.muted_foreground))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.export_error = None;
+                                            cx.notify();
+                                        }))
+                                        .into_any_element();
+                                    d.child(error_banner("export-err", err, lang, Some(dismiss)))
                                 })
                                 .when_some(view.last_export_summary.clone(), |d, sum| {
                                     d.child(
@@ -969,16 +982,72 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                                     cx,
                                                 ))
                                                 .child(
-                                                    action_chip(
-                                                        "btn-revalidate",
-                                                        "icons/refresh-cw.svg",
-                                                        lang.pick("Quét lại", "Re-check"),
-                                                        false,
-                                                        cx,
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.refresh_validation(cx);
-                                                    })),
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .when(err_n + warn_n > 0, |r| {
+                                                            let all_issues = view
+                                                                .validation
+                                                                .items
+                                                                .iter()
+                                                                .filter(|it| {
+                                                                    it.severity
+                                                                        != ValidationSeverity::Pass
+                                                                })
+                                                                .map(|it| {
+                                                                    format!(
+                                                                        "[{}] {}: {}",
+                                                                        it.code,
+                                                                        it.title(lang),
+                                                                        it.detail(lang)
+                                                                    )
+                                                                })
+                                                                .collect::<Vec<_>>()
+                                                                .join("\n");
+                                                            r.child(
+                                                                action_chip(
+                                                                    "btn-copy-issues",
+                                                                    "icons/copy.svg",
+                                                                    lang.pick(
+                                                                        "Copy tất cả lỗi",
+                                                                        "Copy Issues",
+                                                                    ),
+                                                                    false,
+                                                                    cx,
+                                                                )
+                                                                .on_click(move |_, window, cx| {
+                                                                    cx.write_to_clipboard(
+                                                                        ClipboardItem::new_string(
+                                                                            all_issues.clone(),
+                                                                        ),
+                                                                    );
+                                                                    window.push_notification(
+                                                                        Notification::success(
+                                                                            lang.pick(
+                                                                                "Đã sao chép tất cả lỗi & cảnh báo",
+                                                                                "Copied all issues to clipboard",
+                                                                            ),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                }),
+                                                            )
+                                                        })
+                                                        .child(
+                                                            action_chip(
+                                                                "btn-revalidate",
+                                                                "icons/refresh-cw.svg",
+                                                                lang.pick("Quét lại", "Re-check"),
+                                                                false,
+                                                                cx,
+                                                            )
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.refresh_validation(cx);
+                                                                },
+                                                            )),
+                                                        ),
                                                 ),
                                         )
                                         .child(

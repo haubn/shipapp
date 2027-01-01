@@ -13,8 +13,8 @@ use shipapp_ai::{
 use shipapp_core::UiLang;
 
 use crate::ui::helpers::{
-    accent_violet, accent_violet_soft, accent_violet_text, badge_tag, field_label, pill_chip,
-    section_card, section_header, ui_icon,
+    accent_violet, accent_violet_soft, accent_violet_text, badge_tag, compact_copy_error_btn,
+    error_banner, field_label, pill_chip, section_card, section_header, ui_icon,
 };
 use crate::ui::{AiSubTab, ShipAppView};
 
@@ -1585,37 +1585,16 @@ pub fn render_ai_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
         )
         // Status / Error banners
         .when_some(view.ai_error.clone(), |d, err| {
-            d.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgba(0xef444466))
-                    .bg(rgba(0xef44441a))
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(ui_icon("icons/triangle-alert.svg", 14.0, rgb(0xf87171).into()))
-                            .child(div().text_xs().text_color(rgb(0xfca5a5)).child(err)),
-                    )
-                    .child(
-                        div()
-                            .id("ai-dismiss-err")
-                            .cursor_pointer()
-                            .child(ui_icon("icons/x.svg", 13.0, muted_fg))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.ai_error = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
+            let dismiss = div()
+                .id("ai-dismiss-err")
+                .cursor_pointer()
+                .child(ui_icon("icons/x.svg", 13.0, muted_fg))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.ai_error = None;
+                    cx.notify();
+                }))
+                .into_any_element();
+            d.child(error_banner("ai-err", err, lang, Some(dismiss)))
         })
         .when_some(view.ai_status_message.clone(), |d, msg| {
             d.child(
@@ -3779,13 +3758,13 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                 String::new()
             };
             let err_opt = (!entry.ok).then(|| {
-                entry
+                let full = entry
                     .error
                     .as_deref()
                     .unwrap_or("failed")
-                    .chars()
-                    .take(140)
-                    .collect::<String>()
+                    .to_string();
+                let preview = full.chars().take(140).collect::<String>();
+                (preview, full)
             });
             div()
                 .id(format!("gw-log-row-{idx}"))
@@ -3835,12 +3814,26 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                                 )),
                         ),
                 )
-                .when_some(err_opt, |row, msg| {
+                .when_some(err_opt, |row, (msg, full_err)| {
                     row.child(
                         div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(0xfca5a5))
-                            .child(msg),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(10.0))
+                                    .text_color(rgb(0xfca5a5))
+                                    .child(msg),
+                            )
+                            .child(compact_copy_error_btn(
+                                format!("gw-log-err-copy-{idx}"),
+                                full_err,
+                                lang,
+                            )),
                     )
                 })
         })
@@ -3999,7 +3992,16 @@ fn render_gateway_tab(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl
                 ))
                 .child(div().flex().flex_wrap().gap_1().children(model_chips))
                 .when_some(view.ai_gateway_error.clone(), |c, err| {
-                    c.child(div().text_xs().text_color(rgb(0xf87171)).child(err))
+                    let dismiss = div()
+                        .id("ai-gw-dismiss-err")
+                        .cursor_pointer()
+                        .child(ui_icon("icons/x.svg", 13.0, muted_fg))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.ai_gateway_error = None;
+                            cx.notify();
+                        }))
+                        .into_any_element();
+                    c.child(error_banner("ai-gw-err", err, lang, Some(dismiss)))
                 })
                 .child(
                     div()

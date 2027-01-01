@@ -20,8 +20,8 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use crate::app_store::AppStoreConnectClient;
 use crate::bridge::{
     AutopublishOptions, SyncBothStoresOptions, autopublish_localized_store_update,
-    export_shipapp_assets, sync_app_store_assets, sync_both_stores, sync_google_play_assets,
-    validate_shipapp_project,
+    export_shipapp_assets, list_workspace_projects, manage_project_versions, sync_app_store_assets,
+    sync_both_stores, sync_google_play_assets, validate_shipapp_project,
 };
 use crate::config::StoreConfig;
 use crate::google_play::GooglePlayClient;
@@ -506,7 +506,7 @@ impl McpServer {
                 }),
                 annotations: ToolAnnotations::write(true, false, true),
             },
-            // === ShipApp Studio Bridge (5) ===
+            // === ShipApp Studio Bridge (7) ===
             ToolDefinition {
                 name: "shipapp_validate_project",
                 description: "Validate a local .shipapp.json project against 2026 App Store & Google Play asset compliance rules.",
@@ -608,6 +608,36 @@ impl McpServer {
                     }
                 }),
                 annotations: ToolAnnotations::write(false, false, true),
+            },
+            ToolDefinition {
+                name: "shipapp_list_projects",
+                description: "List all registered ShipApp Studio workspace projects with active version, build number, release status summaries, pinned state, and file paths.",
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": false
+                }),
+                annotations: ToolAnnotations::read_only(false),
+            },
+            ToolDefinition {
+                name: "shipapp_manage_versions",
+                description: "List, create/clone, switch, update status/notes/store links (Apple version_id, Play track), or delete per-app release versions inside a .shipapp.json project.",
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["project_path"],
+                    "properties": {
+                        "project_path": { "type": "string" },
+                        "action": { "type": "string", "enum": ["list", "create", "switch", "update_status", "delete"], "default": "list" },
+                        "version": { "type": "string" },
+                        "build_number": { "type": "string" },
+                        "status": { "type": "string", "enum": ["draft", "in_review", "released", "archived"] },
+                        "notes": { "type": "string" },
+                        "clone_from": { "type": "string", "description": "Source version to clone from (or \"__blank__\" for a fresh starter)." },
+                        "apple_version_id": { "type": "string" },
+                        "play_track": { "type": "string" }
+                    }
+                }),
+                annotations: ToolAnnotations::write(false, false, false),
             },
             // === AI Assistant (12) ===
             ToolDefinition {
@@ -1413,6 +1443,32 @@ impl McpServer {
                     &opts,
                 )
                 .await
+            }
+            "shipapp_list_projects" => tokio::task::spawn_blocking(list_workspace_projects).await?,
+            "shipapp_manage_versions" => {
+                let project_path = std::path::PathBuf::from(req_str("project_path")?);
+                let action = opt_str("action").unwrap_or("list").to_string();
+                let version = opt_str("version").map(ToString::to_string);
+                let build_number = opt_str("build_number").map(ToString::to_string);
+                let status = opt_str("status").map(ToString::to_string);
+                let notes = opt_str("notes").map(ToString::to_string);
+                let clone_from = opt_str("clone_from").map(ToString::to_string);
+                let apple_version_id = opt_str("apple_version_id").map(ToString::to_string);
+                let play_track = opt_str("play_track").map(ToString::to_string);
+                tokio::task::spawn_blocking(move || {
+                    manage_project_versions(
+                        &project_path,
+                        &action,
+                        version.as_deref(),
+                        build_number.as_deref(),
+                        status.as_deref(),
+                        notes.as_deref(),
+                        clone_from.as_deref(),
+                        apple_version_id.as_deref(),
+                        play_track.as_deref(),
+                    )
+                })
+                .await?
             }
 
             // AI Assistant

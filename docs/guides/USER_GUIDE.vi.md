@@ -315,7 +315,7 @@ Các thư mục Fastlane được tạo tự động khi dùng `--layout both` (
 
 ## 11. Tab cấu hình MCP (`Cmd/Ctrl+6`), Vault mã hóa & tự động xuất bản
 
-ShipApp cung cấp tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) cùng máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **49 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
+ShipApp cung cấp tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) cùng máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **51 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
 
 ### Cấu hình & đồng bộ 2 Store an toàn ngay trong ShipApp Studio
 1. Mở tab **`MCP`** (**`Cmd/Ctrl+6`**).
@@ -353,7 +353,25 @@ shipapp-mcp
 
 ---
 
+## 12. Quản lý nhiều dự án (`Cmd/Ctrl+7`), phiên bản ứng dụng & Copy lỗi 1 chạm
+
+1. **Tab `Projects` (`Cmd/Ctrl+7`)**: tạo dự án quản lý tập trung dưới `~/.config/shipapp/projects/` (lưu danh sách trong `~/.config/shipapp/projects_workspace.json`), tìm kiếm, ghim dự án, nhân bản hoặc gỡ khỏi workspace mà không xóa file gốc trên đĩa.
+2. **Chuyển nhanh trên Header & Thanh trạng thái**: nhấn vào tên dự án trên header để chuyển phiên bản hoặc nhảy nhanh giữa 8 dự án gần nhất/đã ghim; nhấn vào nút **`v{version} (b{build})`** trên thanh trạng thái để mở thẳng tab **`Projects`**.
+3. **Quản lý phiên bản theo từng app**: tạo/nhân bản snapshot độc lập (`v1.0.0`, `v1.1.0`, `v2.0.0`), theo dõi build number, trạng thái (`draft`, `in_review`, `released`, `archived`), ghi chú phát hành, track Google Play và mã `apple_version_id` liên kết. `shipapp_sync_app_store_assets` và `shipapp_sync_both_stores` tự dùng lại `apple_version_id` của phiên bản đang mở khi không truyền thủ công.
+4. **CLI & MCP**:
+   ```bash
+   shipapp projects list
+   shipapp projects create --name "FitPulse" --bundle-id com.example.fitpulse --version 1.0.0 --build 1
+   shipapp projects versions ./fitpulse.shipapp.json
+   shipapp projects new-version ./fitpulse.shipapp.json --notes "AI coaching release"
+   shipapp projects switch-version ./fitpulse.shipapp.json --version 1.0.0
+   shipapp projects set-status ./fitpulse.shipapp.json --version 1.1.0 --status in_review --apple-version-id ver-123 --play-track beta
+   ```
+5. **Copy lỗi 1 chạm**: mọi toast lỗi, banner lỗi (`Projects`, `AI Studio`, `AI Gateway`, `MCP`, `Export`), lỗi khóa xác thực MCP, từng mục Cảnh báo/Lỗi trong bước kiểm tra hợp lệ (kèm nút **Copy tất cả lỗi**) và log lỗi AI Router đều có nút **Copy lỗi** sao chép nguyên văn nội dung chưa cắt ngắn vào clipboard.
+
+---
+
 ### Tài liệu liên quan
 - **[README](../i18n/README.vi.md)** — Tổng quan dự án, bảng thông số cửa hàng năm 2026 và huy hiệu CI/CD.
 - **[Tài liệu tích hợp AI](../AI.md)** — Cả 5 nhà cung cấp AI, biến môi trường, `ai_config.json` (`0600`) và các cờ CLI.
-- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 49 công cụ.
+- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 51 công cụ.

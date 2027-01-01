@@ -679,6 +679,98 @@ impl LocalizedStoreListing {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseStatus {
+    #[default]
+    Draft,
+    InReview,
+    Released,
+    Archived,
+}
+
+impl ReleaseStatus {
+    pub const ALL: &'static [ReleaseStatus] = &[
+        Self::Draft,
+        Self::InReview,
+        Self::Released,
+        Self::Archived,
+    ];
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Draft => "draft",
+            Self::InReview => "in_review",
+            Self::Released => "released",
+            Self::Archived => "archived",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "draft" => Some(Self::Draft),
+            "in_review" | "in-review" | "review" => Some(Self::InReview),
+            "released" | "live" | "published" => Some(Self::Released),
+            "archived" | "archive" => Some(Self::Archived),
+            _ => None,
+        }
+    }
+
+    pub fn label(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::Draft => lang.pick("Bản nháp", "Draft"),
+            Self::InReview => lang.pick("Đang duyệt", "In Review"),
+            Self::Released => lang.pick("Đã phát hành", "Released"),
+            Self::Archived => lang.pick("Lưu trữ", "Archived"),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Draft => Self::InReview,
+            Self::InReview => Self::Released,
+            Self::Released => Self::Archived,
+            Self::Archived => Self::Draft,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VersionSnapshot {
+    pub active_locale: String,
+    #[serde(default)]
+    pub locales: Vec<LocaleEntry>,
+    #[serde(default)]
+    pub enabled_targets: Vec<DeviceTarget>,
+    #[serde(default)]
+    pub slides: Vec<SlideConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store_listings: BTreeMap<String, LocalizedStoreListing>,
+    pub feature_graphic: FeatureGraphicConfig,
+    pub icon: AppIconConfig,
+    pub export: ExportConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppVersionEntry {
+    pub version: String,
+    #[serde(default = "default_build_number")]
+    pub build_number: String,
+    #[serde(default)]
+    pub status: ReleaseStatus,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub apple_version_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_track: Option<String>,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub updated_at: u64,
+    pub snapshot: VersionSnapshot,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShipProject {
     #[serde(default = "default_schema_version")]
@@ -686,6 +778,10 @@ pub struct ShipProject {
     pub app_name: String,
     #[serde(default)]
     pub bundle_id: String,
+    #[serde(default = "default_app_version")]
+    pub app_version: String,
+    #[serde(default = "default_build_number")]
+    pub build_number: String,
     #[serde(default = "default_locale")]
     pub active_locale: String,
     #[serde(default)]
@@ -701,13 +797,28 @@ pub struct ShipProject {
     pub feature_graphic: FeatureGraphicConfig,
     pub icon: AppIconConfig,
     pub export: ExportConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<AppVersionEntry>,
 }
 
 fn default_schema_version() -> u32 {
     CURRENT_SCHEMA_VERSION
 }
+fn default_app_version() -> String {
+    "1.0.0".to_string()
+}
+fn default_build_number() -> String {
+    "1".to_string()
+}
 fn default_locale() -> String {
     "en-US".to_string()
+}
+
+pub fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl ShipProject {
@@ -840,10 +951,12 @@ impl ShipProject {
             overlays: Vec::new(),
         };
 
-        Self {
+        let mut proj = Self {
             schema_version: CURRENT_SCHEMA_VERSION,
             app_name: "ShipApp".into(),
             bundle_id: "vn.haubn.shipapp".into(),
+            app_version: default_app_version(),
+            build_number: default_build_number(),
             active_locale: "en-US".into(),
             locales: vec![
                 LocaleEntry {
@@ -964,7 +1077,10 @@ impl ShipProject {
                 include_android_mipmap: true,
                 google_play_frameless_override: false,
             },
-        }
+            versions: Vec::new(),
+        };
+        proj.ensure_active_version_entry();
+        proj
     }
 
     pub fn demo_project_for_locale(locale: &str) -> Self {
@@ -984,6 +1100,7 @@ impl ShipProject {
                 proj.locales.insert(0, entry);
             }
             proj.active_locale = "vi".into();
+            proj.sync_active_to_versions();
             return proj;
         }
         proj.locales.retain(|l| l.code != "vi");
@@ -995,6 +1112,7 @@ impl ShipProject {
         }
         proj.active_locale = code.clone();
         proj.fill_starter_copy_for_locale(&code);
+        proj.sync_active_to_versions();
         proj
     }
 
@@ -1303,6 +1421,309 @@ impl ShipProject {
             slide.show_shadow = src.show_shadow;
             slide.font_family = src.font_family.clone();
         }
+    }
+
+    pub fn capture_snapshot(&self) -> VersionSnapshot {
+        VersionSnapshot {
+            active_locale: self.active_locale.clone(),
+            locales: self.locales.clone(),
+            enabled_targets: self.enabled_targets.clone(),
+            slides: self.slides.clone(),
+            store_listings: self.store_listings.clone(),
+            feature_graphic: self.feature_graphic.clone(),
+            icon: self.icon.clone(),
+            export: self.export.clone(),
+        }
+    }
+
+    pub fn apply_snapshot(&mut self, snap: &VersionSnapshot) {
+        self.active_locale = snap.active_locale.clone();
+        self.locales = snap.locales.clone();
+        self.enabled_targets = snap.enabled_targets.clone();
+        self.slides = snap.slides.clone();
+        self.store_listings = snap.store_listings.clone();
+        self.feature_graphic = snap.feature_graphic.clone();
+        self.icon = snap.icon.clone();
+        self.export = snap.export.clone();
+    }
+
+    pub fn ensure_active_version_entry(&mut self) {
+        if self.app_version.trim().is_empty() {
+            self.app_version = default_app_version();
+        }
+        if self.build_number.trim().is_empty() {
+            self.build_number = default_build_number();
+        }
+        let active = self.app_version.clone();
+        if !self
+            .versions
+            .iter()
+            .any(|v| v.version.eq_ignore_ascii_case(&active))
+        {
+            let now = now_unix_secs();
+            let snap = self.capture_snapshot();
+            self.versions.push(AppVersionEntry {
+                version: active,
+                build_number: self.build_number.clone(),
+                status: ReleaseStatus::Draft,
+                notes: String::new(),
+                apple_version_id: None,
+                play_track: None,
+                created_at: now,
+                updated_at: now,
+                snapshot: snap,
+            });
+        }
+    }
+
+    pub fn sync_active_to_versions(&mut self) {
+        self.ensure_active_version_entry();
+        let active = self.app_version.clone();
+        let build = self.build_number.clone();
+        let snap = self.capture_snapshot();
+        let now = now_unix_secs();
+        if let Some(entry) = self
+            .versions
+            .iter_mut()
+            .find(|v| v.version.eq_ignore_ascii_case(&active))
+        {
+            entry.build_number = build;
+            entry.snapshot = snap;
+            entry.updated_at = now;
+        }
+    }
+
+    pub fn active_version_entry(&self) -> Option<&AppVersionEntry> {
+        self.versions
+            .iter()
+            .find(|v| v.version.eq_ignore_ascii_case(&self.app_version))
+    }
+
+    pub fn active_version_entry_mut(&mut self) -> Option<&mut AppVersionEntry> {
+        let active = self.app_version.clone();
+        self.versions
+            .iter_mut()
+            .find(|v| v.version.eq_ignore_ascii_case(&active))
+    }
+
+    pub fn suggest_next_version(&self) -> (String, String) {
+        let max_build = self
+            .versions
+            .iter()
+            .filter_map(|v| v.build_number.trim().parse::<u64>().ok())
+            .chain(self.build_number.trim().parse::<u64>().ok())
+            .max();
+        let next_build = max_build.map(|n| (n + 1).to_string()).unwrap_or_else(|| "2".to_string());
+
+        let base = self.app_version.trim();
+        let parts: Vec<&str> = base.split('.').collect();
+        let (major, mut minor, patch) = if parts.len() >= 2 {
+            let maj = parts[0].parse::<u64>().unwrap_or(1);
+            let min = parts[1].parse::<u64>().unwrap_or(0);
+            let pat = parts
+                .get(2)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            (maj, min + 1, if parts.len() >= 3 { 0 } else { pat })
+        } else {
+            (1, 1, 0)
+        };
+        let mut candidate = format!("{major}.{minor}.{patch}");
+        while self
+            .versions
+            .iter()
+            .any(|v| v.version.eq_ignore_ascii_case(&candidate))
+        {
+            minor += 1;
+            candidate = format!("{major}.{minor}.{patch}");
+        }
+        (candidate, next_build)
+    }
+
+    pub fn create_version(
+        &mut self,
+        version: &str,
+        build_number: &str,
+        notes: &str,
+        clone_from: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let ver = version.trim();
+        if ver.is_empty() {
+            anyhow::bail!("Version string cannot be empty");
+        }
+        self.sync_active_to_versions();
+        if self
+            .versions
+            .iter()
+            .any(|v| v.version.eq_ignore_ascii_case(ver))
+        {
+            anyhow::bail!("Version '{ver}' already exists in this project");
+        }
+
+        let build = if build_number.trim().is_empty() {
+            self.suggest_next_version().1
+        } else {
+            build_number.trim().to_string()
+        };
+
+        let base_snapshot = match clone_from.map(str::trim).filter(|s| !s.is_empty()) {
+            Some("__blank__") => {
+                let fresh = Self::demo_project_for_locale(&self.active_locale);
+                fresh.capture_snapshot()
+            }
+            Some(src_ver) => self
+                .versions
+                .iter()
+                .find(|v| v.version.eq_ignore_ascii_case(src_ver))
+                .map(|v| v.snapshot.clone())
+                .ok_or_else(|| anyhow::anyhow!("Source version '{src_ver}' not found"))?,
+            None => self.capture_snapshot(),
+        };
+
+        let now = now_unix_secs();
+        self.versions.push(AppVersionEntry {
+            version: ver.to_string(),
+            build_number: build.clone(),
+            status: ReleaseStatus::Draft,
+            notes: notes.trim().to_string(),
+            apple_version_id: None,
+            play_track: None,
+            created_at: now,
+            updated_at: now,
+            snapshot: base_snapshot.clone(),
+        });
+        self.app_version = ver.to_string();
+        self.build_number = build;
+        self.apply_snapshot(&base_snapshot);
+        Ok(())
+    }
+
+    pub fn switch_version(&mut self, version: &str) -> anyhow::Result<()> {
+        let target = version.trim();
+        self.sync_active_to_versions();
+        let entry = self
+            .versions
+            .iter()
+            .find(|v| v.version.eq_ignore_ascii_case(target))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Version '{target}' not found"))?;
+        self.app_version = entry.version;
+        self.build_number = entry.build_number;
+        self.apply_snapshot(&entry.snapshot);
+        Ok(())
+    }
+
+    pub fn duplicate_version(
+        &mut self,
+        source_version: &str,
+        new_version: &str,
+        new_build: &str,
+    ) -> anyhow::Result<()> {
+        self.create_version(new_version, new_build, "", Some(source_version))
+    }
+
+    pub fn delete_version(&mut self, version: &str) -> anyhow::Result<()> {
+        self.sync_active_to_versions();
+        if self.versions.len() <= 1 {
+            anyhow::bail!("Cannot delete the last remaining version of a project");
+        }
+        let target = version.trim();
+        let Some(pos) = self
+            .versions
+            .iter()
+            .position(|v| v.version.eq_ignore_ascii_case(target))
+        else {
+            anyhow::bail!("Version '{target}' not found");
+        };
+        let was_active = self.versions[pos]
+            .version
+            .eq_ignore_ascii_case(&self.app_version);
+        self.versions.remove(pos);
+        if was_active
+            && let Some(fallback) = self.versions.last().cloned()
+        {
+            self.app_version = fallback.version;
+            self.build_number = fallback.build_number;
+            self.apply_snapshot(&fallback.snapshot);
+        }
+        Ok(())
+    }
+
+    pub fn update_version_meta(
+        &mut self,
+        version: &str,
+        build_number: Option<&str>,
+        status: Option<ReleaseStatus>,
+        notes: Option<&str>,
+        apple_version_id: Option<Option<String>>,
+        play_track: Option<Option<String>>,
+    ) -> anyhow::Result<()> {
+        self.ensure_active_version_entry();
+        let target = version.trim();
+        let is_active = target.eq_ignore_ascii_case(&self.app_version);
+        let entry = self
+            .versions
+            .iter_mut()
+            .find(|v| v.version.eq_ignore_ascii_case(target))
+            .ok_or_else(|| anyhow::anyhow!("Version '{target}' not found"))?;
+        if let Some(b) = build_number {
+            let trimmed = b.trim();
+            if !trimmed.is_empty() {
+                entry.build_number = trimmed.to_string();
+                if is_active {
+                    self.build_number = trimmed.to_string();
+                }
+            }
+        }
+        if let Some(st) = status {
+            entry.status = st;
+        }
+        if let Some(n) = notes {
+            entry.notes = n.to_string();
+        }
+        if let Some(vid_opt) = apple_version_id {
+            entry.apple_version_id = vid_opt
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        if let Some(track_opt) = play_track {
+            entry.play_track = track_opt
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+        }
+        entry.updated_at = now_unix_secs();
+        Ok(())
+    }
+
+    pub fn rename_version(&mut self, old_version: &str, new_version: &str) -> anyhow::Result<()> {
+        self.ensure_active_version_entry();
+        let old_t = old_version.trim();
+        let new_t = new_version.trim();
+        if new_t.is_empty() {
+            anyhow::bail!("New version string cannot be empty");
+        }
+        if old_t.eq_ignore_ascii_case(new_t) {
+            return Ok(());
+        }
+        if self
+            .versions
+            .iter()
+            .any(|v| v.version.eq_ignore_ascii_case(new_t))
+        {
+            anyhow::bail!("Version '{new_t}' already exists");
+        }
+        let is_active = old_t.eq_ignore_ascii_case(&self.app_version);
+        let entry = self
+            .versions
+            .iter_mut()
+            .find(|v| v.version.eq_ignore_ascii_case(old_t))
+            .ok_or_else(|| anyhow::anyhow!("Version '{old_t}' not found"))?;
+        entry.version = new_t.to_string();
+        entry.updated_at = now_unix_secs();
+        if is_active {
+            self.app_version = new_t.to_string();
+        }
+        Ok(())
     }
 }
 

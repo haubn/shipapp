@@ -10,7 +10,9 @@ pub fn save_project(path: &Path, project: &ShipProject) -> Result<()> {
                 format!("Failed to create project directory {}", parent.display())
             })?;
         }
-    let json = serde_json::to_string_pretty(project).context("Failed to serialize project")?;
+    let mut synced = project.clone();
+    synced.sync_active_to_versions();
+    let json = serde_json::to_string_pretty(&synced).context("Failed to serialize project")?;
     fs::write(path, json)
         .with_context(|| format!("Failed to write project file {}", path.display()))?;
     Ok(())
@@ -44,6 +46,8 @@ pub fn load_project(path: &Path) -> Result<ShipProject> {
     if project.slides.is_empty() {
         let _ = project.add_slide();
     }
+
+    project.ensure_active_version_entry();
 
     Ok(project)
 }

@@ -1,4 +1,4 @@
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{ActiveTheme, Sizable};
 use gpui_kit::{
@@ -43,6 +43,20 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
         .border_1()
         .border_color(t.border)
         .bg(t.secondary.opacity(if dark { 0.45 } else { 0.65 }))
+        .child(
+            seg_item(
+                "nav-projects",
+                Some("icons/folders.svg"),
+                lang.pick("Dự án", "Projects"),
+                view.active_tab == ActiveTab::Projects,
+                dark,
+                cx,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_tab = ActiveTab::Projects;
+                cx.notify();
+            })),
+        )
         .child(
             seg_item(
                 "nav-shots",
@@ -179,7 +193,8 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
     let sec_bg = t.secondary;
     let active_loc_for_pop = active_locale.clone();
     let view_for_loc = view_entity.clone();
-    let view_for_lang = view_entity;
+    let view_for_lang = view_entity.clone();
+    let view_for_pv_outer = view_entity;
 
     let locale_popover = Popover::new("content-locale-popover")
         .anchor(Anchor::TopRight)
@@ -489,44 +504,311 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                         .into_any_element(),
                     None => accent_color_badge().into_any_element(),
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
+                .child({
+                    let view_for_pv = view_for_pv_outer.clone();
+                    let versions_list: Vec<(String, String, shipapp_core::ReleaseStatus)> = view
+                        .project
+                        .versions
+                        .iter()
+                        .rev()
+                        .map(|v| (v.version.clone(), v.build_number.clone(), v.status))
+                        .collect();
+                    let active_ver_hdr = view.project.app_version.clone();
+                    let projects_list: Vec<(String, String, String, String)> = view
+                        .workspace
+                        .sorted_projects()
+                        .into_iter()
+                        .take(8)
+                        .map(|p| {
+                            (
+                                p.id.clone(),
+                                p.app_name.clone(),
+                                p.bundle_id.clone(),
+                                p.active_version.clone(),
+                            )
+                        })
+                        .collect();
+                    let cur_proj_path = view.project_path.as_ref().map(|p| {
+                        std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())
+                    });
+                    let cur_ws_id = cur_proj_path.as_ref().and_then(|cp| {
+                        view.workspace
+                            .find_by_path(cp)
+                            .map(|r| r.id.clone())
+                    });
+
+                    Popover::new("project-version-popover")
+                        .anchor(Anchor::TopLeft)
+                        .trigger(
+                            Button::new("btn-project-switcher")
+                                .ghost()
+                                .compact()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_start()
+                                        .px_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .child("ShipApp"),
+                                                )
+                                                .child(badge_tag(
+                                                    format!("v{active_ver_hdr}"),
+                                                    accent_violet_soft(dark),
+                                                    accent_violet_text(dark),
+                                                ))
+                                                .when(view.dirty, |d| {
+                                                    d.child(
+                                                        div()
+                                                            .size(px(7.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(0xf59e0b))
+                                                            .id("dirty-dot")
+                                                            .tooltip(tooltip_builder(
+                                                                tr(lang, TextKey::StatusDirty),
+                                                                None,
+                                                            )),
+                                                    )
+                                                })
+                                                .child(ui_icon("icons/chevron-down.svg", 10.0, fg_muted)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.0))
+                                                .text_color(t.muted_foreground)
+                                                .max_w(px(160.0))
+                                                .truncate()
+                                                .child(project_title),
+                                        ),
+                                ),
+                        )
+                        .content(move |_, _, cx| {
+                            let pop_weak = cx.weak_entity();
+                            let ver_items = versions_list.iter().map(|(ver, build, st)| {
+                                let is_cur = ver.eq_ignore_ascii_case(&active_ver_hdr);
+                                let ver_sel = ver.clone();
+                                let view_sel = view_for_pv.clone();
+                                let pop_sel = pop_weak.clone();
+                                let (st_bg, st_fg) =
+                                    crate::ui::projects_view::status_badge_colors(*st);
+
+                                div()
+                                    .id(format!("pop-ver-{ver}"))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .border_1()
+                                    .border_color(if is_cur {
+                                        accent_violet()
+                                    } else {
+                                        rgba(0x00000000).into()
+                                    })
+                                    .bg(if is_cur {
+                                        accent_violet_soft(dark)
+                                    } else {
+                                        rgba(0x00000000).into()
+                                    })
+                                    .hover(|s| s.bg(sec_bg.opacity(0.6)))
+                                    .on_click(move |_, window, cx| {
+                                        view_sel.update(cx, |this, cx| {
+                                            this.switch_app_version_action(
+                                                ver_sel.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                        let _ = pop_sel.update(cx, |st, cx| st.dismiss(window, cx));
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if is_cur {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .child(format!("v{ver}")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.0))
+                                                    .text_color(fg_muted)
+                                                    .child(format!("b{build}")),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(badge_tag(st.label(lang), st_bg, st_fg))
+                                            .when(is_cur, |d| {
+                                                d.child(ui_icon(
+                                                    "icons/check.svg",
+                                                    11.0,
+                                                    accent_violet_text(dark),
+                                                ))
+                                            }),
+                                    )
+                            });
+
+                            let proj_items = projects_list.iter().map(|(id, name, bundle, ver)| {
+                                let is_cur = cur_ws_id.as_deref() == Some(id.as_str());
+                                let id_sel = id.clone();
+                                let view_sel = view_for_pv.clone();
+                                let pop_sel = pop_weak.clone();
+
+                                div()
+                                    .id(format!("pop-proj-{id}"))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(if is_cur {
+                                        accent_violet_soft(dark)
+                                    } else {
+                                        rgba(0x00000000).into()
+                                    })
+                                    .hover(|s| s.bg(sec_bg.opacity(0.6)))
+                                    .on_click(move |_, window, cx| {
+                                        view_sel.update(cx, |this, cx| {
+                                            this.switch_to_project_by_id(
+                                                id_sel.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                        let _ = pop_sel.update(cx, |st, cx| st.dismiss(window, cx));
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if is_cur {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .truncate()
+                                                    .child(name.clone()),
+                                            )
+                                            .when(!bundle.is_empty(), |d| {
+                                                d.child(
+                                                    div()
+                                                        .text_size(px(9.5))
+                                                        .text_color(fg_muted)
+                                                        .truncate()
+                                                        .child(bundle.clone()),
+                                                )
+                                            }),
+                                    )
+                                    .child(badge_tag(
+                                        format!("v{ver}"),
+                                        accent_violet_soft(dark),
+                                        accent_violet_text(dark),
+                                    ))
+                            });
+
+                            let view_mgr = view_for_pv.clone();
+                            let pop_mgr = pop_weak.clone();
+
                             div()
+                                .w(px(280.0))
                                 .flex()
-                                .items_center()
+                                .flex_col()
                                 .gap_1p5()
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .text_size(px(10.5))
                                         .font_weight(FontWeight::BOLD)
-                                        .child("ShipApp"),
+                                        .text_color(fg_muted)
+                                        .px_1()
+                                        .child(lang.pick(
+                                            "Phiên bản ứng dụng hiện tại",
+                                            "Current App Versions",
+                                        )),
                                 )
-                                .when(view.dirty, |d| {
-                                    d.child(
-                                        div()
-                                            .size(px(7.0))
-                                            .rounded_full()
-                                            .bg(rgb(0xf59e0b))
-                                            .id("dirty-dot")
-                                            .tooltip(tooltip_builder(
-                                                tr(lang, TextKey::StatusDirty),
-                                                None,
-                                            )),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(t.muted_foreground)
-                                .max_w(px(130.0))
-                                .truncate()
-                                .child(project_title),
-                        ),
-                )
+                                .child(div().flex().flex_col().gap_1().children(ver_items))
+                                .when(!projects_list.is_empty(), |d| {
+                                    d.child(div().h(px(1.0)).w_full().bg(border_col).my_0p5())
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(fg_muted)
+                                                .px_1()
+                                                .child(lang.pick(
+                                                    "Dự án trong Workspace",
+                                                    "Workspace Projects",
+                                                )),
+                                        )
+                                        .child(
+                                            div().flex().flex_col().gap_1().children(proj_items),
+                                        )
+                                })
+                                .child(div().h(px(1.0)).w_full().bg(border_col).my_0p5())
+                                .child(
+                                    div()
+                                        .id("pop-manage-projects")
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .bg(accent_violet_soft(dark))
+                                        .text_color(accent_violet_text(dark))
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .hover(|s| s.opacity(0.85))
+                                        .on_click(move |_, window, cx| {
+                                            view_mgr.update(cx, |this, cx| {
+                                                this.active_tab = ActiveTab::Projects;
+                                                cx.notify();
+                                            });
+                                            let _ =
+                                                pop_mgr.update(cx, |st, cx| st.dismiss(window, cx));
+                                        })
+                                        .child(ui_icon(
+                                            "icons/folders.svg",
+                                            12.0,
+                                            accent_violet_text(dark),
+                                        ))
+                                        .child(lang.pick(
+                                            "Quản lý dự án & phiên bản…",
+                                            "Manage Projects & Versions…",
+                                        )),
+                                )
+                        })
+                })
                 .child(div().w(px(1.0)).h(px(20.0)).bg(t.border).mx_0p5())
                 .child(
                     div()

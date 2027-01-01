@@ -44,12 +44,142 @@ pub fn validate_shipapp_project(project_path: &Path, lang_code: Option<&str>) ->
         "project_path": project_path.display().to_string(),
         "app_name": project.app_name,
         "bundle_id": project.bundle_id,
+        "app_version": project.app_version,
+        "build_number": project.build_number,
+        "version_count": project.versions.len(),
         "language": ui_lang.code(),
         "is_ready": report.is_ready(),
         "pass_count": report.pass_count(),
         "warning_count": report.warning_count(),
         "error_count": report.error_count(),
         "items": items,
+    }))
+}
+
+pub fn list_workspace_projects() -> Result<Value> {
+    let ws = shipapp_core::load_workspace();
+    let projects: Vec<Value> = ws
+        .sorted_projects()
+        .into_iter()
+        .map(|p| serde_json::to_value(p).unwrap_or_else(|_| json!({ "id": p.id })))
+        .collect();
+    Ok(json!({
+        "total": projects.len(),
+        "last_active_project_id": ws.last_active_project_id,
+        "projects": projects,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn manage_project_versions(
+    project_path: &Path,
+    action: &str,
+    version: Option<&str>,
+    build_number: Option<&str>,
+    status: Option<&str>,
+    notes: Option<&str>,
+    clone_from: Option<&str>,
+    apple_version_id: Option<&str>,
+    play_track: Option<&str>,
+) -> Result<Value> {
+    let mut project = load_project(project_path)?;
+    let act = action.trim().to_ascii_lowercase();
+    let mut mutated = false;
+    match act.as_str() {
+        "list" => {}
+        "create" => {
+            let (def_ver, def_build) = project.suggest_next_version();
+            let v_str = version
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&def_ver);
+            let b_str = build_number
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&def_build);
+            project.create_version(v_str, b_str, notes.unwrap_or(""), clone_from)?;
+            mutated = true;
+        }
+        "switch" => {
+            let target = version
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .context("Missing 'version' for switch action")?;
+            project.switch_version(target)?;
+            mutated = true;
+        }
+        "update_status" | "update" => {
+            let target = version
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&project.app_version)
+                .to_string();
+            let parsed_status = match status.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(raw) => Some(shipapp_core::ReleaseStatus::from_code(raw).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Invalid status '{raw}'. Expected one of: draft, in_review, released, archived"
+                    )
+                })?),
+                None => None,
+            };
+            project.update_version_meta(
+                &target,
+                build_number,
+                parsed_status,
+                notes,
+                apple_version_id.map(|s| Some(s.to_string())),
+                play_track.map(|s| Some(s.to_string())),
+            )?;
+            mutated = true;
+        }
+        "delete" => {
+            let target = version
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .context("Missing 'version' for delete action")?;
+            project.delete_version(target)?;
+            mutated = true;
+        }
+        other => bail!(
+            "Unsupported version action '{other}'. Expected: list, create, switch, update_status, delete"
+        ),
+    }
+
+    if mutated {
+        save_project(project_path, &project)?;
+        let mut ws = shipapp_core::load_workspace();
+        ws.register_or_update_project(project_path, &project);
+        let _ = shipapp_core::save_workspace(&ws);
+    }
+
+    let versions_json: Vec<Value> = project
+        .versions
+        .iter()
+        .map(|v| {
+            json!({
+                "version": v.version,
+                "build_number": v.build_number,
+                "status": v.status.code(),
+                "notes": v.notes,
+                "apple_version_id": v.apple_version_id,
+                "play_track": v.play_track,
+                "active": v.version.eq_ignore_ascii_case(&project.app_version),
+                "slide_count": v.snapshot.slides.len(),
+                "locale_count": v.snapshot.locales.len(),
+                "listing_count": v.snapshot.store_listings.len(),
+                "updated_at": v.updated_at,
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "project_path": project_path.display().to_string(),
+        "app_name": project.app_name,
+        "action": act,
+        "active_version": project.app_version,
+        "active_build": project.build_number,
+        "version_count": versions_json.len(),
+        "versions": versions_json,
     }))
 }
 
@@ -648,6 +778,17 @@ pub async fn sync_app_store_project_data(
         })
         .collect();
 
+    let effective_version_id: Option<&str> = version_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            project
+                .active_version_entry()
+                .and_then(|v| v.apple_version_id.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
     if dry_run {
         if is_temp {
             let _ = fs::remove_dir_all(&resolved_dir);
@@ -656,8 +797,8 @@ pub async fn sync_app_store_project_data(
             "dry_run": true,
             "app_id": app_id,
             "app_info_id": app_info_id,
-            "version_id": version_id,
-            "version_auto_resolve": version_id.map(str::trim).is_none_or(str::is_empty),
+            "version_id": effective_version_id,
+            "version_auto_resolve": effective_version_id.is_none(),
             "project_path": project_label,
             "planned_metadata": metadata_plan_json,
             "planned_uploads": plan_json,
@@ -665,7 +806,7 @@ pub async fn sync_app_store_project_data(
         }));
     }
 
-    let vid_res = resolve_editable_version_id(asc, app_id, version_id).await;
+    let vid_res = resolve_editable_version_id(asc, app_id, effective_version_id).await;
     let vid = match vid_res {
         Ok(v) => v,
         Err(e) => {

@@ -723,7 +723,7 @@ fn mcp_stdio_protocol_tools_resources_prompts_and_bridge() {
     // 15 messages minus 1 notification = 14 responses
     assert_eq!(lines.len(), 14);
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 49);
+    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 51);
     assert_eq!(lines[3]["result"]["resources"].as_array().unwrap().len(), 4);
     assert_eq!(lines[7]["result"]["prompts"].as_array().unwrap().len(), 4);
 
@@ -1682,6 +1682,136 @@ fn mcp_sync_both_stores_auto_version_and_pull_listings() {
         let _ = std::fs::remove_dir_all(&tmp);
     });
 }
+
+#[test]
+fn mcp_project_versions_and_apple_version_id_fallback() {
+    run_async(async {
+        let tmp = unique_temp_path("mcp_versions_dir");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let proj_path = tmp.join("ver_app.shipapp.json");
+        let demo = ShipProject::demo_project();
+        save_project(&proj_path, &demo).unwrap();
+
+        let server = McpServer::new(StoreConfig::default());
+
+        let (listed, err) = call_tool_json(
+            &server,
+            1,
+            "shipapp_manage_versions",
+            json!({ "project_path": proj_path.display().to_string(), "action": "list" }),
+        )
+        .await;
+        assert!(!err, "list versions failed: {listed}");
+        assert_eq!(listed["version_count"], 1);
+        assert_eq!(listed["active_version"], "1.0.0");
+
+        let (created, err) = call_tool_json(
+            &server,
+            2,
+            "shipapp_manage_versions",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "action": "create",
+                "version": "2.0.0",
+                "build_number": "20",
+                "notes": "Major launch"
+            }),
+        )
+        .await;
+        assert!(!err, "create version failed: {created}");
+        assert_eq!(created["version_count"], 2);
+        assert_eq!(created["active_version"], "2.0.0");
+
+        let (updated, err) = call_tool_json(
+            &server,
+            3,
+            "shipapp_manage_versions",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "action": "update_status",
+                "version": "2.0.0",
+                "status": "in_review",
+                "apple_version_id": "ver-linked-99",
+                "play_track": "beta"
+            }),
+        )
+        .await;
+        assert!(!err, "update_status failed: {updated}");
+        let v2 = updated["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["version"] == "2.0.0")
+            .expect("missing 2.0.0");
+        assert_eq!(v2["status"], "in_review");
+        assert_eq!(v2["apple_version_id"], "ver-linked-99");
+        assert_eq!(v2["play_track"], "beta");
+
+        let (validated, err) = call_tool_json(
+            &server,
+            4,
+            "shipapp_validate_project",
+            json!({ "project_path": proj_path.display().to_string() }),
+        )
+        .await;
+        assert!(!err, "validate failed: {validated}");
+        assert_eq!(validated["app_version"], "2.0.0");
+        assert_eq!(validated["build_number"], "20");
+        assert_eq!(validated["version_count"], 2);
+
+        // Omitting version_id must fall back to active version's linked apple_version_id.
+        let (dry_sync, err) = call_tool_json(
+            &server,
+            5,
+            "shipapp_sync_app_store_assets",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "app_id": "1001",
+                "include_screenshots": false,
+                "dry_run": true
+            }),
+        )
+        .await;
+        assert!(!err, "dry_run sync failed: {dry_sync}");
+        assert_eq!(dry_sync["version_id"], "ver-linked-99");
+        assert_eq!(dry_sync["version_auto_resolve"], false);
+
+        let (switched, err) = call_tool_json(
+            &server,
+            6,
+            "shipapp_manage_versions",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "action": "switch",
+                "version": "1.0.0"
+            }),
+        )
+        .await;
+        assert!(!err, "switch failed: {switched}");
+        assert_eq!(switched["active_version"], "1.0.0");
+
+        let (ws_list, err) = call_tool_json(&server, 7, "shipapp_list_projects", json!({})).await;
+        assert!(!err, "list_projects failed: {ws_list}");
+        let canon = std::fs::canonicalize(&proj_path).unwrap_or_else(|_| proj_path.clone());
+        let found_id = ws_list["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["path"].as_str() == Some(canon.to_string_lossy().as_ref()))
+            .and_then(|p| p["id"].as_str())
+            .map(ToString::to_string);
+        assert!(found_id.is_some(), "temp project should be registered in workspace: {ws_list}");
+
+        // Clean up temp workspace entry so tests leave ~/.config/shipapp clean.
+        if let Some(id) = found_id {
+            let mut ws = shipapp_core::load_workspace();
+            let _ = ws.remove_project(&id, false);
+            let _ = shipapp_core::save_workspace(&ws);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    });
+}
+
 
 
 

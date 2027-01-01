@@ -7,6 +7,7 @@ pub mod render;
 pub mod specs;
 pub mod templates;
 pub mod validator;
+pub mod workspace;
 
 pub use exporter::{ExportProgress, ExportSummary, estimate_export_count, export_project};
 pub use i18n::{
@@ -24,3 +25,4 @@ pub use templates::{
 pub use validator::{
     ValidationItem, ValidationReport, ValidationSeverity, validate_exported_file, validate_project,
 };
+pub use workspace::*;

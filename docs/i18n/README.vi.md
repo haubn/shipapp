@@ -80,13 +80,13 @@
 7. **UX ứng dụng desktop: 20 ngôn ngữ giao diện (mặc định tiếng Anh), Hoàn tác/Làm lại, Phím tắt, Thanh trạng thái & Giao diện Sáng/Tối**
    - **20 ngôn ngữ giao diện Studio** (mặc định **English**) thông qua popover 3 cột trên thanh tiêu đề, cập nhật văn bản giữ chỗ trực tiếp và lưu cấu hình bền vững: `English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Português`, `Français`, `Deutsch`, `Italiano`, `Русский`, `العربية`, `हिन्दी`, `Tiếng Việt`, `Bahasa Indonesia`, `ภาษาไทย`, `Türkçe`, `Nederlands`, `Polski`, `Bahasa Melayu`.
    - **Hoàn tác / Làm lại (Undo / Redo)** có giới hạn bộ nhớ và gộp thao tác khi gõ phím (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`).
-   - Phím tắt: `Cmd/Ctrl+S` (Lưu), `Cmd/Ctrl+Shift+S` (Lưu thành), `Cmd/Ctrl+O` (Mở), `Cmd/Ctrl+E` (Xuất), `Cmd/Ctrl+N` (Slide mới), `Cmd/Ctrl+D` (Nhân bản slide), `Cmd/Ctrl+1..6` (Chuyển tab), `Cmd/Ctrl+=/- /0` (Thu phóng).
-   - Thanh trạng thái phía dưới hiển thị tệp dự án / trạng thái chưa lưu (dirty state), ngôn ngữ, cấu hình mục tiêu, độ sâu hoàn tác và huy hiệu tuân thủ.
-   - Chuyển đổi tức thì giữa **giao diện Tối / Sáng (Dark / Light)**.
+   - Phím tắt: `Cmd/Ctrl+S` (Lưu), `Cmd/Ctrl+Shift+S` (Lưu thành), `Cmd/Ctrl+O` (Mở), `Cmd/Ctrl+E` (Xuất), `Cmd/Ctrl+N` (Slide mới), `Cmd/Ctrl+D` (Nhân bản slide), `Cmd/Ctrl+1..7` (Chuyển tab), `Cmd/Ctrl+=/- /0` (Thu phóng).
+   - Thanh trạng thái phía dưới hiển thị tệp dự án / trạng thái chưa lưu (dirty state), nút phiên bản đang mở (`v{version} (b{build})`), ngôn ngữ, cấu hình mục tiêu, độ sâu hoàn tác và huy hiệu tuân thủ.
+   - Chuyển đổi tức thì giữa **giao diện Tối / Sáng (Dark / Light)** và nút **Copy lỗi 1 chạm** trên mọi thông báo lỗi (toast), banner lỗi, lỗi khóa xác thực MCP, lỗi kiểm tra hợp lệ (`Copy tất cả lỗi`) và log lỗi AI Router.
 8. **Máy chủ MCP, Tab cấu hình Studio (`Cmd/Ctrl+6`) & Vault mã hóa AES-256-GCM (`shipapp-mcp`)**
    - Tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) gồm 2 mục: **`Đồng bộ & Cập nhật Store`** (biên tập tiêu đề, mô tả, từ khóa, What's New theo ngôn ngữ với `Play ↔ Apple`, kéo nội dung từ Store, chọn phiên bản Apple, xem trước dry-run & đồng bộ 2 Store) và **`Khóa xác thực & Clients`** với **Vault mã hóa `AES-256-GCM` + `PBKDF2-HMAC-SHA256` (210k vòng)** (`mcp_vault.enc`, ghi nguyên tử `0600`), công cụ mã hóa/giải mã file **`.shipapp.enc`** (`shipapp mcp encrypt-file` / `decrypt-file`), nút **Khóa & xóa RAM**, chẩn đoán ẩn secret và **Copy 1 chạm cấu hình không chứa secret** (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code).
    - Máy chủ stdio **Model Context Protocol (MCP)** thuần Rust, chạy không giao diện (`rustls`, `ring` RS256, `p256` ES256 — không phụ thuộc OpenSSL hay GUI), được đóng gói dưới cả hai dạng `shipapp-mcp` và `shipapp mcp`.
-   - Cung cấp **49 công cụ (tools)**, **4 tài nguyên (resources)** và **4 mẫu lệnh (prompts)** bao phủ Google Play Android Publisher API v3 (bản chỉnh sửa, thông tin cửa hàng, tải lên ảnh chụp màn hình/icon/Feature Graphic, kênh phát hành, gói AAB, đánh giá), Apple App Store Connect API v1 (ứng dụng, phiên bản, bản địa hóa, tải lên ảnh chụp màn hình 3 bước có xác minh MD5, bản dựng, nhóm beta TestFlight, đánh giá, gửi duyệt), các cầu nối kiểm tra/xuất/đồng bộ của ShipApp (gồm `shipapp_sync_both_stores` tự tìm `version_id` đang mở chỉnh sửa và metadata SEO theo từng ngôn ngữ) và **12 công cụ AI Assistant** (gồm `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status` và `ai_quota_reset`).
+   - Cung cấp **51 công cụ (tools)**, **4 tài nguyên (resources)** và **4 mẫu lệnh (prompts)** bao phủ Google Play Android Publisher API v3 (bản chỉnh sửa, thông tin cửa hàng, tải lên ảnh chụp màn hình/icon/Feature Graphic, kênh phát hành, gói AAB, đánh giá), Apple App Store Connect API v1 (ứng dụng, phiên bản, bản địa hóa, tải lên ảnh chụp màn hình 3 bước có xác minh MD5, bản dựng, nhóm beta TestFlight, đánh giá, gửi duyệt), các cầu nối kiểm tra/xuất/đồng bộ/workspace của ShipApp (`shipapp_sync_both_stores`, `shipapp_list_projects`, `shipapp_manage_versions`) và **12 công cụ AI Assistant** (gồm `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status` và `ai_quota_reset`).
    - Giá trị mặc định an toàn: bản chỉnh sửa chưa commit (`commit=false` / `commit_google_play=false`), đồng bộ tài nguyên & tự động cập nhật AI chạy thử (`dry_run=true`), bản nháp gửi duyệt App Review (`confirm_submit=false`), không ghi nhật ký thông tin mật và không chuyển tiếp Bearer token tới các URL tải lên ký sẵn của Apple. Xem **[docs/MCP.md](../MCP.md)** để biết hướng dẫn thiết lập đầy đủ và cấu hình cho từng client.
 9. **AI Studio đa nhà cung cấp, Smart Router, Quota & Local Gateway (`shipapp-ai`)**
    - Kết nối **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Ollama** (chạy cục bộ) hoặc bất kỳ endpoint **OpenAI-compatible** nào qua tab **`AI Studio`** (`Cmd/Ctrl+5`), `~/.config/shipapp/ai_config.json` (`0600`) hoặc biến môi trường (`SHIPAPP_AI_*`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`).
@@ -94,6 +94,10 @@
    - **Quản lý hạn mức (Quota) theo từng API & xuất CSV**: theo dõi RPM, RPD, req/tháng, TPM, TPD, token/tháng, ngân sách USD & giá `$/Img` trong sổ cái cục bộ `0600` (`ai_quota_usage.json`) kèm nút **Xuất CSV** (`shipapp ai quota-export`).
    - **Local / LAN OpenAI & Anthropic Gateway**: server HTTP tích hợp (tự động chạy khi bật) hỗ trợ `/v1/chat/completions` (SSE), `/v1/messages` (Anthropic JSON/SSE), `/v1/models/<id>`, `/v1/images/generations`, `/v1/router/quotas` và `/v1/router/logs` kèm nút Copy nhanh và nhật ký trực tiếp.
    - Các luồng làm việc tích hợp sẵn: **ASO/SEO Copywriter**, **Dịch & Gói SEO đầy đủ** (32 ngôn ngữ kèm nền AI riêng), **đề xuất thiết kế & bố cục** (100 mẫu, hỗ trợ hoàn tác), **tạo ảnh AI**, **tự động cập nhật lên Google Play & App Store Connect**, **soạn thảo phản hồi đánh giá** và **tối ưu metadata cửa hàng**. Xem **[docs/AI.md](../AI.md)**.
+10. **Quản lý nhiều dự án & Phiên bản ứng dụng (`Projects`, `Cmd/Ctrl+7`)**
+    - Quản lý nhiều ứng dụng song song trong tab **`Projects`** (**`Cmd/Ctrl+7`**) lưu tại `~/.config/shipapp/projects_workspace.json` và thư mục dự án `~/.config/shipapp/projects/`: tìm kiếm, ghim dự án, nhân bản, gỡ an toàn khỏi workspace (không xóa file gốc trên đĩa) và chuyển nhanh từ **popover tên dự án/phiên bản trên header** hoặc **nút phiên bản trên thanh trạng thái**.
+    - Lưu snapshot tách biệt theo từng phiên bản (`v1.0.0`, `v1.1.0`, `v2.0.0`, …) kèm build number, trạng thái phát hành (`draft`, `in_review`, `released`, `archived`), ghi chú phát hành, track Google Play và mã `apple_version_id` liên kết (được `shipapp_sync_app_store_assets` và `shipapp_sync_both_stores` tự động dùng lại).
+    - Hỗ trợ đầy đủ qua CLI (`shipapp projects list|create|versions|new-version|switch-version|set-status`) và MCP (`shipapp_list_projects`, `shipapp_manage_versions`). Các file `.shipapp.json` cũ tự nâng cấp trong bộ nhớ lên `v1.0.0` (build `1`).
 
 ## Thông số kỹ thuật tài nguyên cửa hàng năm 2026
 
@@ -159,7 +163,7 @@ cargo build -p shipapp-mcp --release
 # hoặc: cargo run -- mcp
 ```
 
-Toàn bộ hướng dẫn thiết lập, biến môi trường, cấu hình cho Antigravity/Claude/Cursor/VS Code và tài liệu tham chiếu 49 công cụ đều có tại **[docs/MCP.md](../MCP.md)**.
+Toàn bộ hướng dẫn thiết lập, biến môi trường, cấu hình cho Antigravity/Claude/Cursor/VS Code và tài liệu tham chiếu 51 công cụ đều có tại **[docs/MCP.md](../MCP.md)**.
 
 ### Khởi động nhanh AI CLI (`shipapp ai`)
 ```bash

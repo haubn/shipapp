@@ -25,9 +25,9 @@ use std::time::Duration;
 use crate::actions::{
     AddSlideAction, DuplicateSlideAction, ExportAction, NewAction, NextSlideAction, OpenAction,
     PrevSlideAction, RedoAction, SaveAction, SaveAsAction, TabAiStudioAction, TabAppIconAction,
-    TabExportAction, TabFeatureGraphicAction, TabMcpAction, TabScreenshotsAction, ToggleLangAction,
-    ToggleStorefrontAction, ToggleThemeAction, UndoAction, ZoomInAction, ZoomOutAction,
-    ZoomResetAction,
+    TabExportAction, TabFeatureGraphicAction, TabMcpAction, TabProjectsAction,
+    TabScreenshotsAction, ToggleLangAction, ToggleStorefrontAction, ToggleThemeAction, UndoAction,
+    ZoomInAction, ZoomOutAction, ZoomResetAction,
 };
 use crate::history::UndoHistory;
 use crate::preview::pixmap_to_render_image;
@@ -47,12 +47,14 @@ pub mod helpers;
 pub mod icon_view;
 pub mod layers_inspector;
 pub mod mcp_view;
+pub mod projects_view;
 pub mod screenshots_view;
 pub mod status_bar;
 pub mod templates_gallery;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
+    Projects,
     Screenshots,
     FeatureGraphic,
     AppIcon,
@@ -242,6 +244,14 @@ pub struct ShipAppView {
     pub mcp_sync_last_report: Option<String>,
     pub mcp_apple_versions: Vec<shipapp_mcp::AppStoreVersionSummary>,
 
+    // Multi-project workspace & per-app version state
+    pub workspace: shipapp_core::ProjectWorkspace,
+    pub project_search_query: String,
+    pub proj_new_locale: String,
+    pub ver_clone_source: Option<String>,
+    pub project_mgr_status: Option<String>,
+    pub project_mgr_error: Option<String>,
+
     // Guard against recursive programmatic updates
     pub syncing_inputs: bool,
     _subscriptions: Vec<Subscription>,
@@ -316,6 +326,18 @@ pub struct ShipAppView {
     pub mcp_apple_promo_input: Entity<InputState>,
     pub mcp_apple_desc_input: Entity<TextareaState>,
     pub mcp_apple_whats_new_input: Entity<TextareaState>,
+    pub proj_search_input: Entity<InputState>,
+    pub proj_new_name_input: Entity<InputState>,
+    pub proj_new_bundle_input: Entity<InputState>,
+    pub proj_new_ver_input: Entity<InputState>,
+    pub proj_new_build_input: Entity<InputState>,
+    pub ver_new_name_input: Entity<InputState>,
+    pub ver_new_build_input: Entity<InputState>,
+    pub ver_new_notes_input: Entity<TextareaState>,
+    pub ver_edit_build_input: Entity<InputState>,
+    pub ver_edit_apple_id_input: Entity<InputState>,
+    pub ver_edit_play_track_input: Entity<InputState>,
+    pub ver_edit_notes_input: Entity<TextareaState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -353,13 +375,23 @@ impl Focusable for ShipAppView {
 
 impl ShipAppView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let project = std::env::var("SHIPAPP_STORE_LOCALE")
+        let workspace = shipapp_core::load_workspace();
+        let (project, initial_project_path) = if let Some(loc) = std::env::var("SHIPAPP_STORE_LOCALE")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .map(|loc| ShipProject::demo_project_for_locale(&loc))
-            .unwrap_or_else(ShipProject::demo_project);
-        let validation = validate_project(&project, None);
+        {
+            (ShipProject::demo_project_for_locale(&loc), None)
+        } else if let Some(last_id) = workspace.last_active_project_id.as_deref()
+            && let Some(rec) = workspace.find_by_id(last_id)
+            && rec.path.is_file()
+            && let Ok(loaded) = load_project(&rec.path)
+        {
+            (loaded, Some(rec.path.clone()))
+        } else {
+            (ShipProject::demo_project(), None)
+        };
+        let validation = validate_project(&project, initial_project_path.as_deref().and_then(|p| p.parent()));
         let engine = Arc::new(Mutex::new(RenderEngine::new()));
         let focus_handle = cx.focus_handle();
         let initial_lang = std::env::var("SHIPAPP_UI_LANG")
@@ -556,6 +588,39 @@ impl ShipAppView {
         let mcp_apple_promo_input = mk_input(window, cx, "Max 170 chars");
         let mcp_apple_desc_input = mk_textarea(window, cx, "Max 4000 chars…", 4);
         let mcp_apple_whats_new_input = mk_textarea(window, cx, "Release notes / What's New…", 3);
+        let proj_search_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick(
+                "Tìm dự án theo tên, bundle ID, version…",
+                "Search projects by name, bundle ID, version…",
+            ),
+        );
+        let proj_new_name_input = mk_input(window, cx, "e.g. FitPulse");
+        let proj_new_bundle_input = mk_input(window, cx, "com.example.fitpulse");
+        let proj_new_ver_input = mk_input(window, cx, "1.0.0");
+        let proj_new_build_input = mk_input(window, cx, "1");
+        let ver_new_name_input = mk_input(window, cx, "1.1.0");
+        let ver_new_build_input = mk_input(window, cx, "2");
+        let ver_new_notes_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Tóm tắt thay đổi của phiên bản…", "Summary of release changes…"),
+            2,
+        );
+        let ver_edit_build_input = mk_input(window, cx, "1");
+        let ver_edit_apple_id_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick("Tùy chọn (auto-resolve)", "Optional (auto-resolve)"),
+        );
+        let ver_edit_play_track_input = mk_input(window, cx, "internal / beta / production");
+        let ver_edit_notes_input = mk_textarea(
+            window,
+            cx,
+            initial_lang.pick("Ghi chú phiên bản hiện tại…", "Active version notes…"),
+            2,
+        );
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -1158,6 +1223,10 @@ impl ShipAppView {
                 .app_store_whats_new = val;
             this.mark_dirty(cx);
         }));
+        subscriptions.push(sub_input(&proj_search_input, cx, |this, val, cx| {
+            this.project_search_query = val;
+            cx.notify();
+        }));
 
         let built_in = built_in_templates();
         let user_tpls = load_user_templates();
@@ -1197,13 +1266,14 @@ impl ShipAppView {
             Some("export") => (ActiveTab::Export, StageMode::Editor),
             Some("ai") => (ActiveTab::AiStudio, StageMode::Editor),
             Some("mcp") => (ActiveTab::McpConfig, StageMode::Editor),
+            Some("projects") => (ActiveTab::Projects, StageMode::Editor),
             _ => (ActiveTab::Screenshots, StageMode::Editor),
         };
 
         let mut view = Self {
             focus_handle,
             project,
-            project_path: None,
+            project_path: initial_project_path,
             dirty: false,
             ui_lang: initial_lang,
             dark_mode: true,
@@ -1296,6 +1366,12 @@ impl ShipAppView {
             mcp_sync_busy_label: String::new(),
             mcp_sync_last_report: None,
             mcp_apple_versions: Vec::new(),
+            workspace,
+            project_search_query: String::new(),
+            proj_new_locale: "en-US".to_string(),
+            ver_clone_source: None,
+            project_mgr_status: None,
+            project_mgr_error: None,
             syncing_inputs: false,
             _subscriptions: subscriptions,
             app_name_input,
@@ -1367,6 +1443,18 @@ impl ShipAppView {
             mcp_apple_promo_input,
             mcp_apple_desc_input,
             mcp_apple_whats_new_input,
+            proj_search_input,
+            proj_new_name_input,
+            proj_new_bundle_input,
+            proj_new_ver_input,
+            proj_new_build_input,
+            ver_new_name_input,
+            ver_new_build_input,
+            ver_new_notes_input,
+            ver_edit_build_input,
+            ver_edit_apple_id_input,
+            ver_edit_play_track_input,
+            ver_edit_notes_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -1393,6 +1481,10 @@ impl ShipAppView {
         };
 
         view.sync_controls_from_model(window, cx);
+        view.proj_new_ver_input
+            .update(cx, |s, cx| s.set_value("1.0.0", window, cx));
+        view.proj_new_build_input
+            .update(cx, |s, cx| s.set_value("1", window, cx));
         view.sync_ai_inputs(window, cx);
         view.sync_ai_router_inputs(window, cx);
         view.sync_mcp_inputs_from_profile(window, cx);
@@ -1674,6 +1766,7 @@ impl ShipAppView {
         }
 
         self.sync_mcp_listing_inputs(window, cx);
+        self.sync_version_inputs(window, cx);
         self.syncing_inputs = false;
     }
 
@@ -1860,6 +1953,7 @@ impl ShipAppView {
             multiple: false,
             prompt: Some(prompt.into()),
         });
+        let open_lang = self.ui_lang;
         let win_handle = window.window_handle();
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await
@@ -1873,6 +1967,7 @@ impl ShipAppView {
                             view.selected_slide = 0;
                             view.history.clear();
                             view.dirty = false;
+                            view.sync_workspace_for_current_project();
                             if let Ok(mut eng) = view.engine.lock() {
                                 eng.clear_image_cache();
                             }
@@ -1893,7 +1988,13 @@ impl ShipAppView {
                     }
                     Err(err) => {
                         let _ = win_handle.update(cx, |_, window, cx| {
-                            window.push_notification(Notification::error(format!("{err}")), cx);
+                            window.push_notification(
+                                crate::ui::helpers::error_notification(
+                                    format!("{err}"),
+                                    open_lang,
+                                ),
+                                cx,
+                            );
                         });
                     }
                 }
@@ -1907,12 +2008,16 @@ impl ShipAppView {
             match save_project(&path, &self.project) {
                 Ok(()) => {
                     self.dirty = false;
+                    self.sync_workspace_for_current_project();
                     let msg = self.ui_lang.pick("Đã lưu dự án", "Project saved");
                     window.push_notification(Notification::success(msg), cx);
                     cx.notify();
                 }
                 Err(err) => {
-                    window.push_notification(Notification::error(format!("{err}")), cx);
+                    window.push_notification(
+                        crate::ui::helpers::error_notification(format!("{err}"), self.ui_lang),
+                        cx,
+                    );
                 }
             }
         } else {
@@ -1931,6 +2036,7 @@ impl ShipAppView {
                     Ok(()) => {
                         view.project_path = Some(path);
                         view.dirty = false;
+                        view.sync_workspace_for_current_project();
                         let _ = win_handle.update(cx, |_, window, cx| {
                             let msg = view
                                 .ui_lang
@@ -1940,8 +2046,12 @@ impl ShipAppView {
                         cx.notify();
                     }
                     Err(err) => {
+                        let lang = view.ui_lang;
                         let _ = win_handle.update(cx, |_, window, cx| {
-                            window.push_notification(Notification::error(format!("{err}")), cx);
+                            window.push_notification(
+                                crate::ui::helpers::error_notification(format!("{err}"), lang),
+                                cx,
+                            );
                         });
                     }
                 });
@@ -2303,8 +2413,12 @@ impl ShipAppView {
                     }
                     Err(err) => {
                         view.export_error = Some(format!("{err}"));
+                        let lang = view.ui_lang;
                         let _ = win_handle.update(cx, |_, window, cx| {
-                            window.push_notification(Notification::error(format!("{err}")), cx);
+                            window.push_notification(
+                                crate::ui::helpers::error_notification(format!("{err}"), lang),
+                                cx,
+                            );
                         });
                     }
                 }
@@ -3534,6 +3648,9 @@ impl Render for ShipAppView {
             (t.background, t.foreground)
         };
         let body = match self.active_tab {
+            ActiveTab::Projects => {
+                projects_view::render_projects_view(self, cx).into_any_element()
+            }
             ActiveTab::Screenshots => {
                 screenshots_view::render_screenshots_view(self, cx).into_any_element()
             }
@@ -3619,6 +3736,10 @@ impl Render for ShipAppView {
             .on_action(cx.listener(|this, _: &TabMcpAction, _, cx| {
                 this.active_tab = ActiveTab::McpConfig;
                 this.refresh_mcp_auth_status(cx);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &TabProjectsAction, _, cx| {
+                this.active_tab = ActiveTab::Projects;
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ZoomInAction, _, cx| {

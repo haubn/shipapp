@@ -315,7 +315,7 @@ Fastlane directories generated automatically with `--layout both` (or `fastlane`
 
 ## 11. MCP Configuration Tab (`Cmd/Ctrl+6`), Encrypted Vault & Auto-Publishing
 
-ShipApp includes a dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) plus a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **49 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
+ShipApp includes a dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) plus a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **51 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
 
 ### Configuring & Syncing Stores Safely Inside ShipApp Studio
 1. Open the **`MCP`** tab (**`Cmd/Ctrl+6`**).
@@ -353,7 +353,25 @@ shipapp-mcp
 
 ---
 
+## 12. Multi-Project Workspace (`Cmd/Ctrl+7`), Per-App Versions & Copyable Errors
+
+1. **Projects Tab (`Cmd/Ctrl+7`)**: create managed projects under `~/.config/shipapp/projects/` (tracked in `~/.config/shipapp/projects_workspace.json`), search, pin, duplicate, or safely remove projects from the workspace without deleting files on disk.
+2. **Header Quick Switcher & Status Bar Pill**: click the project title popover in the top header to switch versions or jump between up to 8 recent/pinned projects; click the **`v{version} (b{build})`** pill in the bottom status bar to open the **`Projects`** tab directly.
+3. **Per-App Release Versions**: create/clone isolated release snapshots (`v1.0.0`, `v1.1.0`, `v2.0.0`), track build numbers, statuses (`draft`, `in_review`, `released`, `archived`), release notes, Google Play tracks, and linked Apple `version_id`. `shipapp_sync_app_store_assets` and `shipapp_sync_both_stores` automatically use the active version's linked `apple_version_id` when no override is passed.
+4. **CLI & MCP Support**:
+   ```bash
+   shipapp projects list
+   shipapp projects create --name "FitPulse" --bundle-id com.example.fitpulse --version 1.0.0 --build 1
+   shipapp projects versions ./fitpulse.shipapp.json
+   shipapp projects new-version ./fitpulse.shipapp.json --notes "AI coaching release"
+   shipapp projects switch-version ./fitpulse.shipapp.json --version 1.0.0
+   shipapp projects set-status ./fitpulse.shipapp.json --version 1.1.0 --status in_review --apple-version-id ver-123 --play-track beta
+   ```
+5. **1-Click Copy Error**: every error toast, error banner (`Projects`, `AI Studio`, `AI Gateway`, `MCP`, `Export`), inline credential error, validation Warning/Error issue (plus bulk **Copy Issues**), and AI Router error log row includes a **Copy Error** button that copies the full untruncated message to your clipboard.
+
+---
+
 ### Related Documentation
 - **[README](../README.md)** — Project overview, 2026 store specs table, and CI/CD badges.
 - **[AI Integration Reference](AI.md)** — All 5 AI providers, environment variables, `ai_config.json` (`0600`), and CLI flags.
-- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 49-tool reference.
+- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 51-tool reference.

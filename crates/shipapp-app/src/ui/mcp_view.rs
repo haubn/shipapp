@@ -19,8 +19,8 @@ use shipapp_mcp::{
 use std::path::PathBuf;
 
 use crate::ui::helpers::{
-    accent_violet, accent_violet_soft, accent_violet_text, badge_tag, field_label, pill_chip,
-    section_card, section_header, ui_icon,
+    accent_violet, accent_violet_soft, accent_violet_text, badge_tag, compact_copy_error_btn,
+    error_banner, field_label, pill_chip, section_card, section_header, ui_icon,
 };
 use crate::ui::{McpSubTab, McpSyncPlatform, ShipAppView};
 
@@ -1737,7 +1737,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                         )),
                                 )
                                 .child(badge_tag(
-                                    "49 Tools",
+                                    "51 Tools",
                                     accent_violet_soft(dark),
                                     accent_violet_text(dark),
                                 ))
@@ -1814,37 +1814,16 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         )
         // Error / Status banners
         .when_some(view.mcp_error.clone(), |d, err| {
-            d.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(rgba(0xef444466))
-                    .bg(rgba(0xef44441a))
-                    .flex()
-                    .items_start()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(ui_icon("icons/triangle-alert.svg", 14.0, rgb(0xf87171).into()))
-                            .child(div().text_xs().text_color(rgb(0xfca5a5)).child(err)),
-                    )
-                    .child(
-                        div()
-                            .id("mcp-dismiss-err")
-                            .cursor_pointer()
-                            .child(ui_icon("icons/x.svg", 13.0, muted_fg))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_error = None;
-                                cx.notify();
-                            })),
-                    ),
-            )
+            let dismiss = div()
+                .id("mcp-dismiss-err")
+                .cursor_pointer()
+                .child(ui_icon("icons/x.svg", 13.0, muted_fg))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.mcp_error = None;
+                    cx.notify();
+                }))
+                .into_any_element();
+            d.child(error_banner("mcp-err", err, lang, Some(dismiss)))
         })
         .when_some(view.mcp_status_message.clone(), |d, msg| {
             d.child(
@@ -2046,11 +2025,26 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                 )
                             })
                             .when_some(gp_err, |c, err| {
+                                let copy_err = err.clone();
                                 c.child(
                                     div()
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(0xfca5a5))
-                                        .child(err),
+                                        .flex()
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(0xfca5a5))
+                                                .child(err),
+                                        )
+                                        .child(compact_copy_error_btn(
+                                            "mcp-gp-err-copy",
+                                            copy_err,
+                                            lang,
+                                        )),
                                 )
                             }),
                     ),
@@ -2195,11 +2189,26 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                 )
                             })
                             .when_some(apple_err, |c, err| {
+                                let copy_err = err.clone();
                                 c.child(
                                     div()
-                                        .text_size(px(10.5))
-                                        .text_color(rgb(0xfca5a5))
-                                        .child(err),
+                                        .flex()
+                                        .items_start()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(10.5))
+                                                .text_color(rgb(0xfca5a5))
+                                                .child(err),
+                                        )
+                                        .child(compact_copy_error_btn(
+                                            "mcp-apple-err-copy",
+                                            copy_err,
+                                            lang,
+                                        )),
                                 )
                             }),
                     ),

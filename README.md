@@ -80,13 +80,13 @@
 7. **Desktop Studio UX: 20 UI Languages (English Default), Undo/Redo, Shortcuts, Status Bar & Themes**
    - **20 Studio UI languages** (default **English**) via a 3-column header popover with live placeholder updates and persistence: `English`, `简体中文`, `繁體中文`, `日本語`, `한국어`, `Español`, `Português`, `Français`, `Deutsch`, `Italiano`, `Русский`, `العربية`, `हिन्दी`, `Tiếng Việt`, `Bahasa Indonesia`, `ภาษาไทย`, `Türkçe`, `Nederlands`, `Polski`, `Bahasa Melayu`.
    - Bounded **Undo / Redo** with typing coalescing (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` / `Ctrl/Cmd+Y`).
-   - Shortcuts: `Cmd/Ctrl+S` (Save), `Cmd/Ctrl+Shift+S` (Save As), `Cmd/Ctrl+O` (Open), `Cmd/Ctrl+E` (Export), `Cmd/Ctrl+N` (New slide), `Cmd/Ctrl+D` (Duplicate slide), `Cmd/Ctrl+1..6` (Tabs), `Cmd/Ctrl+=/- /0` (Zoom).
-   - Bottom Status Bar showing project file / dirty state, locale, target spec, undo depth, and compliance badge.
-   - Instant **Dark / Light theme** switcher.
+   - Shortcuts: `Cmd/Ctrl+S` (Save), `Cmd/Ctrl+Shift+S` (Save As), `Cmd/Ctrl+O` (Open), `Cmd/Ctrl+E` (Export), `Cmd/Ctrl+N` (New slide), `Cmd/Ctrl+D` (Duplicate slide), `Cmd/Ctrl+1..7` (Tabs), `Cmd/Ctrl+=/- /0` (Zoom).
+   - Bottom Status Bar showing project file / dirty state, clickable active version pill (`v{version} (b{build})`), locale, target spec, undo depth, and compliance badge.
+   - Instant **Dark / Light theme** switcher and **1-click Copy Error** button on all error toasts, banners, inline credential errors, validation issues (`Copy Issues`), and AI router error logs.
 8. **MCP Server, Studio Config Tab (`Cmd/Ctrl+6`) & AES-256-GCM Vault (`shipapp-mcp`)**
    - Dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) with **`Sync & Update Stores`** (localized listing editor for titles, descriptions, keywords & What's New with `Play ↔ Apple` mirroring, live pull, Apple version picker, and dry-run/live dual-store sync) plus **`Credentials & Clients`** with an **`AES-256-GCM` + `PBKDF2-HMAC-SHA256` (210k)** encrypted vault (`mcp_vault.enc`, atomic `0600` writes), standalone **`.shipapp.enc`** key file encryptor/decryptor (`shipapp mcp encrypt-file` / `decrypt-file`), **Lock & Wipe RAM**, live redacted diagnostics, and **1-click secret-free client config copy** (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code).
    - Pure-Rust headless **Model Context Protocol (MCP)** stdio server (`rustls`, `ring` RS256, `p256` ES256 — zero OpenSSL or GUI dependencies) packaged as both `shipapp-mcp` and `shipapp mcp`.
-   - Exposes **49 tools**, **4 resources**, and **4 prompts** covering Google Play Android Publisher API v3 (edits, listings, screenshots/icons/Feature Graphic uploads, tracks, AAB bundles, reviews), Apple App Store Connect API v1 (apps, versions, localizations, 3-step screenshot uploads with MD5 verification, builds, TestFlight beta groups, reviews, review submissions), ShipApp validation/export/sync bridges (including `shipapp_sync_both_stores` with auto editable `version_id` resolution and localized SEO metadata), and **12 AI Assistant tools** (including `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status`, and `ai_quota_reset`).
+   - Exposes **51 tools**, **4 resources**, and **4 prompts** covering Google Play Android Publisher API v3 (edits, listings, screenshots/icons/Feature Graphic uploads, tracks, AAB bundles, reviews), Apple App Store Connect API v1 (apps, versions, localizations, 3-step screenshot uploads with MD5 verification, builds, TestFlight beta groups, reviews, review submissions), ShipApp validation/export/sync/workspace bridges (`shipapp_sync_both_stores`, `shipapp_list_projects`, `shipapp_manage_versions`), and **12 AI Assistant tools** (including `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`, `ai_router_status`, `ai_quota_status`, and `ai_quota_reset`).
    - Safe defaults: uncommitted edits (`commit=false` / `commit_google_play=false`), dry-run asset sync & AI autopublish (`dry_run=true`), draft App Review submissions (`confirm_submit=false`), zero secret logging, and zero Bearer-token forwarding to pre-signed Apple upload URLs. See **[docs/MCP.md](docs/MCP.md)** for full setup and client configs.
 9. **Multi-Provider AI Studio, Smart Router, Quotas & Local Gateway (`shipapp-ai`)**
    - Connect **OpenAI**, **Google Gemini**, **Anthropic Claude**, **Ollama** (local), or any **OpenAI-compatible** endpoint via the **`AI Studio`** tab (`Cmd/Ctrl+5`), `~/.config/shipapp/ai_config.json` (`0600`), or environment variables (`SHIPAPP_AI_*`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OLLAMA_HOST`).
@@ -94,6 +94,10 @@
    - **Per-API Quota Manager & CSV Export**: tracks RPM, RPD, monthly requests, TPM, TPD, monthly tokens, USD budgets & `$/Img` pricing in a local `0600` ledger (`ai_quota_usage.json`) with **Export CSV** (`shipapp ai quota-export`).
    - **Local / LAN OpenAI & Anthropic Gateway**: built-in HTTP server (auto-starts when enabled) exposing `/v1/chat/completions` (SSE), `/v1/messages` (Anthropic JSON/SSE), `/v1/models/<id>`, `/v1/images/generations`, `/v1/router/quotas`, and `/v1/router/logs` with 1-click copy snippets and live request/failover logs.
    - Built-in workflows: **ASO/SEO Copywriter**, **1-Click Translate & Full SEO Pack** (32 locales + per-locale AI backgrounds), **Design & Layout Director** (100 presets, undoable), **AI Image Generation**, **automated Google Play & App Store Connect publishing**, **review reply drafting**, and **metadata optimization**. See **[docs/AI.md](docs/AI.md)**.
+10. **Multi-Project Workspace & Per-App Version Management (`Projects`, `Cmd/Ctrl+7`)**
+    - Manage multiple apps side-by-side inside the **`Projects`** Studio tab (**`Cmd/Ctrl+7`**) backed by `~/.config/shipapp/projects_workspace.json` and managed project folders under `~/.config/shipapp/projects/`: search, pin, duplicate, safely remove from workspace (preserving files on disk), and switch immediately via the **header project/version popover** or clickable **status bar version pill**.
+    - Track isolated per-app release snapshots (`v1.0.0`, `v1.1.0`, `v2.0.0`, etc.) with build numbers, release statuses (`draft`, `in_review`, `released`, `archived`), release notes, Google Play track labels, and linked Apple `version_id` (used automatically by `shipapp_sync_app_store_assets` and `shipapp_sync_both_stores`).
+    - Headless CLI (`shipapp projects list|create|versions|new-version|switch-version|set-status`) and MCP tools (`shipapp_list_projects`, `shipapp_manage_versions`). Legacy `.shipapp.json` files without version history upgrade seamlessly in memory to `v1.0.0` (build `1`).
 
 ## 2026 Store Asset Specifications
 
@@ -159,7 +163,7 @@ cargo build -p shipapp-mcp --release
 # or: cargo run -- mcp
 ```
 
-Full setup instructions, environment variables, Antigravity/Claude/Cursor/VS Code configs, and the 49-tool reference live in **[docs/MCP.md](docs/MCP.md)**.
+Full setup instructions, environment variables, Antigravity/Claude/Cursor/VS Code configs, and the 51-tool reference live in **[docs/MCP.md](docs/MCP.md)**.
 
 ### AI CLI Quickstart (`shipapp ai`)
 ```bash

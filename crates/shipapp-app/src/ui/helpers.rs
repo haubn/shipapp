@@ -1,10 +1,13 @@
+use gpui_kit::component::button::Button;
 use gpui_kit::component::color_picker::{ColorPickerState, ColorSelect};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Sizable};
+use gpui_kit::component::{ActiveTheme, Sizable, WindowExt};
 use gpui_kit::{
-    Action, App, Div, ElementId, Entity, ExternalPaths, FontWeight, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Rgba, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Svg, Window, div, prelude::FluentBuilder, px, rgb, rgba, svg,
+    Action, AnyElement, App, ClipboardItem, Div, ElementId, Entity, ExternalPaths, FontWeight,
+    Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Svg, Window, div, prelude::FluentBuilder, px, rgb, rgba,
+    svg,
 };
 use shipapp_core::{BannerLayout, DesignTemplate, HexColor, SlideLayout, UiLang};
 
@@ -1143,6 +1146,94 @@ pub fn template_mini_preview(
                     .child(if is_light { "L" } else { "D" }),
             )
         })
+}
+
+/// Creates an error toast notification with a one-click "Copy Error" action button.
+pub fn error_notification(message: impl Into<String>, lang: UiLang) -> Notification {
+    let text = message.into();
+    let copy_text = text.clone();
+    let label = lang.pick("Copy lỗi", "Copy Error");
+    let copied_msg = lang.pick("Đã sao chép nội dung lỗi", "Copied error to clipboard");
+    Notification::error(text).action(move |_, _, cx| {
+        let to_copy = copy_text.clone();
+        Button::new("notif-copy-err")
+            .outline()
+            .xsmall()
+            .label(label)
+            .on_click(cx.listener(move |notif, _, window, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(to_copy.clone()));
+                window.push_notification(Notification::success(copied_msg), cx);
+                notif.dismiss(window, cx);
+            }))
+    })
+}
+
+/// Compact button that copies an error string directly to the clipboard with feedback toast.
+pub fn compact_copy_error_btn(id: impl Into<ElementId>, text: String, lang: UiLang) -> Button {
+    let label = lang.pick("Copy lỗi", "Copy Error");
+    let copied_msg = lang.pick("Đã sao chép nội dung lỗi", "Copied error to clipboard");
+    Button::new(id)
+        .outline()
+        .xsmall()
+        .label(label)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            window.push_notification(Notification::success(copied_msg), cx);
+        })
+}
+
+/// Styled red error banner displaying the message, a one-click "Copy Error" button, and an optional dismiss button.
+pub fn error_banner(
+    id_prefix: &'static str,
+    message: impl Into<String>,
+    lang: UiLang,
+    dismiss_el: Option<AnyElement>,
+) -> Div {
+    let text = message.into();
+    let copy_text = text.clone();
+    div()
+        .px_3()
+        .py_2()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgba(0xef444466))
+        .bg(rgba(0xef44441a))
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_start()
+                .gap_2()
+                .child(ui_icon("icons/triangle-alert.svg", 14.0, rgb(0xf87171).into()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_xs()
+                        .text_color(rgb(0xfca5a5))
+                        .child(text),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap_1p5()
+                .child(compact_copy_error_btn(
+                    format!("{id_prefix}-copy"),
+                    copy_text,
+                    lang,
+                ))
+                .when_some(dismiss_el, |r, el| r.child(el)),
+        )
 }
 
 #[cfg(test)]

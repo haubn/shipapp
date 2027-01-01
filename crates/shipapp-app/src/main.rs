@@ -74,6 +74,88 @@ enum Commands {
         #[command(subcommand)]
         action: Box<AiCommands>,
     },
+    /// Manage multiple ShipApp projects and per-app release versions
+    Projects {
+        #[command(subcommand)]
+        action: ProjectCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProjectCommands {
+    /// List all registered projects in the ShipApp workspace
+    List,
+    /// Create a new managed project (or write to a custom --out path)
+    Create {
+        /// App display name
+        #[arg(long)]
+        name: String,
+        /// Bundle / Package ID
+        #[arg(long, default_value = "")]
+        bundle_id: String,
+        /// Initial semantic version (e.g. 1.0.0)
+        #[arg(long, default_value = "1.0.0")]
+        version: String,
+        /// Initial build number
+        #[arg(long, default_value = "1")]
+        build: String,
+        /// Primary store locale (e.g. en-US, vi, ja)
+        #[arg(long, default_value = "en-US")]
+        locale: String,
+        /// Optional custom output .shipapp.json path
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// List all app versions inside a .shipapp.json project file
+    Versions {
+        /// Path to the .shipapp.json project file
+        project: PathBuf,
+    },
+    /// Create a new app version snapshot inside a project (auto-bumps minor if --version omitted)
+    NewVersion {
+        /// Path to the .shipapp.json project file
+        project: PathBuf,
+        /// New semantic version string
+        #[arg(long)]
+        version: Option<String>,
+        /// Build number
+        #[arg(long)]
+        build: Option<String>,
+        /// Release notes / summary
+        #[arg(long)]
+        notes: Option<String>,
+        /// Source version to clone from (or "__blank__" for fresh starter)
+        #[arg(long)]
+        from: Option<String>,
+    },
+    /// Switch the active version snapshot of a project
+    SwitchVersion {
+        /// Path to the .shipapp.json project file
+        project: PathBuf,
+        /// Target version string to activate
+        #[arg(long)]
+        version: String,
+    },
+    /// Update status, notes, Apple version ID, or Google Play track for a version
+    SetStatus {
+        /// Path to the .shipapp.json project file
+        project: PathBuf,
+        /// Target version string
+        #[arg(long)]
+        version: String,
+        /// Release status: draft | in_review | released | archived
+        #[arg(long)]
+        status: String,
+        /// Optional release notes override
+        #[arg(long)]
+        notes: Option<String>,
+        /// Optional Apple App Store version ID to link with MCP sync
+        #[arg(long)]
+        apple_version_id: Option<String>,
+        /// Optional Google Play track label (e.g. internal, beta, production)
+        #[arg(long)]
+        play_track: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -619,6 +701,7 @@ fn main() -> Result<()> {
             Some(cmd) => run_mcp_cli(cmd),
         },
         Some(Commands::Ai { action }) => run_ai_cli(*action),
+        Some(Commands::Projects { action }) => run_projects_cli(action),
         None => {
             launch_gui();
             Ok(())
@@ -1501,6 +1584,190 @@ fn run_ai_cli(action: AiCommands) -> Result<()> {
             println!("Press Ctrl+C to stop.");
             shipapp_ai::block_on(std::future::pending::<()>());
             #[allow(unreachable_code)]
+            Ok(())
+        }
+    }
+}
+
+fn run_projects_cli(action: ProjectCommands) -> Result<()> {
+    let format_versions = |proj: &ShipProject| -> serde_json::Value {
+        let versions: Vec<serde_json::Value> = proj
+            .versions
+            .iter()
+            .map(|v| {
+                serde_json::json!({
+                    "version": v.version,
+                    "build_number": v.build_number,
+                    "status": v.status.code(),
+                    "notes": v.notes,
+                    "apple_version_id": v.apple_version_id,
+                    "play_track": v.play_track,
+                    "active": v.version.eq_ignore_ascii_case(&proj.app_version),
+                    "slide_count": v.snapshot.slides.len(),
+                    "locale_count": v.snapshot.locales.len(),
+                    "listing_count": v.snapshot.store_listings.len(),
+                    "updated_at": v.updated_at,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "app_name": proj.app_name,
+            "bundle_id": proj.bundle_id,
+            "active_version": proj.app_version,
+            "active_build": proj.build_number,
+            "version_count": versions.len(),
+            "versions": versions,
+        })
+    };
+
+    match action {
+        ProjectCommands::List => {
+            let ws = shipapp_core::load_workspace();
+            let projects: Vec<serde_json::Value> = ws
+                .sorted_projects()
+                .into_iter()
+                .map(|p| serde_json::to_value(p).unwrap_or_else(|_| serde_json::json!({ "id": p.id })))
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "total": projects.len(),
+                    "last_active_project_id": ws.last_active_project_id,
+                    "projects": projects,
+                }))?
+            );
+            Ok(())
+        }
+        ProjectCommands::Create {
+            name,
+            bundle_id,
+            version,
+            build,
+            locale,
+            out,
+        } => {
+            let mut ws = shipapp_core::load_workspace();
+            let rec = if let Some(path) = out {
+                let mut proj = ShipProject::demo_project_for_locale(&locale);
+                proj.app_name = name;
+                proj.bundle_id = bundle_id;
+                proj.app_version = version;
+                proj.build_number = build;
+                proj.ensure_active_version_entry();
+                proj.sync_active_to_versions();
+                save_project(&path, &proj)?;
+                ws.register_or_update_project(&path, &proj)
+            } else {
+                let root_dir = shipapp_core::managed_projects_dir().ok_or_else(|| {
+                    anyhow::anyhow!("Could not resolve managed projects directory")
+                })?;
+                let (rec, _proj) = ws.create_managed_project(
+                    &root_dir,
+                    &name,
+                    &bundle_id,
+                    &version,
+                    &build,
+                    &locale,
+                )?;
+                rec
+            };
+            shipapp_core::save_workspace(&ws)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "id": rec.id,
+                    "app_name": rec.app_name,
+                    "bundle_id": rec.bundle_id,
+                    "path": rec.path,
+                    "active_version": rec.active_version,
+                    "active_build": rec.active_build,
+                }))?
+            );
+            Ok(())
+        }
+        ProjectCommands::Versions { project } => {
+            let proj = load_project(&project)?;
+            let mut out = format_versions(&proj);
+            out["project_path"] = serde_json::json!(project.display().to_string());
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        ProjectCommands::NewVersion {
+            project,
+            version,
+            build,
+            notes,
+            from,
+        } => {
+            let mut proj = load_project(&project)?;
+            let (def_ver, def_build) = proj.suggest_next_version();
+            let v_str = version
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&def_ver);
+            let b_str = build
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&def_build);
+            proj.create_version(
+                v_str,
+                b_str,
+                notes.as_deref().unwrap_or(""),
+                from.as_deref(),
+            )?;
+            save_project(&project, &proj)?;
+            let mut ws = shipapp_core::load_workspace();
+            ws.register_or_update_project(&project, &proj);
+            shipapp_core::save_workspace(&ws)?;
+            let mut out = format_versions(&proj);
+            out["project_path"] = serde_json::json!(project.display().to_string());
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        ProjectCommands::SwitchVersion { project, version } => {
+            let mut proj = load_project(&project)?;
+            proj.switch_version(&version)?;
+            save_project(&project, &proj)?;
+            let mut ws = shipapp_core::load_workspace();
+            ws.register_or_update_project(&project, &proj);
+            shipapp_core::save_workspace(&ws)?;
+            let mut out = format_versions(&proj);
+            out["project_path"] = serde_json::json!(project.display().to_string());
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        ProjectCommands::SetStatus {
+            project,
+            version,
+            status,
+            notes,
+            apple_version_id,
+            play_track,
+        } => {
+            let parsed = shipapp_core::ReleaseStatus::from_code(status.trim()).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Invalid status '{}'. Expected one of: draft, in_review, released, archived",
+                    status.trim()
+                )
+            })?;
+            let mut proj = load_project(&project)?;
+            proj.update_version_meta(
+                &version,
+                None,
+                Some(parsed),
+                notes.as_deref(),
+                apple_version_id.map(Some),
+                play_track.map(Some),
+            )?;
+            save_project(&project, &proj)?;
+            let mut ws = shipapp_core::load_workspace();
+            ws.register_or_update_project(&project, &proj);
+            shipapp_core::save_workspace(&ws)?;
+            let mut out = format_versions(&proj);
+            out["project_path"] = serde_json::json!(project.display().to_string());
+            println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
     }

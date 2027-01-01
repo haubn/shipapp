@@ -82,6 +82,26 @@ pub fn render_status_bar(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> i
                         }))
                         .child(div().max_w(px(160.0)).truncate().child(file_label)),
                 )
+                .child(
+                    div()
+                        .id("status-version-btn")
+                        .cursor_pointer()
+                        .px_1p5()
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .bg(rgba(0x7c3aed24))
+                        .text_color(if dark { rgb(0xc4b5fd) } else { rgb(0x6d28d9) })
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(|s| s.opacity(0.8))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_tab = ActiveTab::Projects;
+                            cx.notify();
+                        }))
+                        .child(format!(
+                            "v{} (b{})",
+                            view.project.app_version, view.project.build_number
+                        )),
+                )
                 .child(div().text_color(t.border).child("|"))
                 .child(div().child(locale_name))
                 .child(div().text_color(t.border).child("|"))

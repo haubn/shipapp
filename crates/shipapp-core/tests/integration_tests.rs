@@ -726,3 +726,122 @@ fn localized_seo_listings_backgrounds_and_metadata_export() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn multi_project_workspace_and_app_version_management() {
+    let dir = temp_test_dir("multi_proj");
+    let root_dir = dir.join("projects");
+    let ws_path = dir.join("projects_workspace.json");
+
+    let mut ws = shipapp_core::ProjectWorkspace::default();
+    let (fit_rec, mut fit_proj) = ws
+        .create_managed_project(&root_dir, "FitPulse", "com.example.fitpulse", "1.0.0", "1", "en-US")
+        .unwrap();
+    let (bud_rec, _bud_proj) = ws
+        .create_managed_project(&root_dir, "BudgetZen", "com.example.budgetzen", "1.0.0", "1", "vi")
+        .unwrap();
+    assert!(fit_rec.path.is_file());
+    assert!(bud_rec.path.is_file());
+    assert_eq!(ws.projects.len(), 2);
+
+    // Pin BudgetZen so it sorts first after save/load round-trip.
+    ws.toggle_pin(&bud_rec.id);
+    shipapp_core::save_workspace_to(&ws_path, &ws).unwrap();
+    let reloaded_ws = shipapp_core::load_workspace_from(&ws_path);
+    assert_eq!(reloaded_ws.projects.len(), 2);
+    assert_eq!(reloaded_ws.sorted_projects()[0].app_name, "BudgetZen");
+
+    // Duplicate FitPulse and safely remove duplicate from workspace (keeping file on disk).
+    let (dup_rec, _dup_proj) = ws
+        .duplicate_managed_project(&fit_rec.id, &root_dir, "", "")
+        .unwrap();
+    assert!(dup_rec.path.is_file());
+    assert_eq!(ws.projects.len(), 3);
+    ws.remove_project(&dup_rec.id, false).unwrap();
+    assert!(dup_rec.path.is_file());
+    assert_eq!(ws.projects.len(), 2);
+
+    // Version management & snapshot isolation on FitPulse.
+    let (next_ver, next_build) = fit_proj.suggest_next_version();
+    assert_eq!(next_ver, "1.1.0");
+    assert_eq!(next_build, "2");
+
+    let orig_headline = fit_proj.slides[0].texts["en-US"].headline.clone();
+    fit_proj
+        .create_version("1.1.0", "2", "Added dark theme & AI coaching", Some("1.0.0"))
+        .unwrap();
+    assert_eq!(fit_proj.app_version, "1.1.0");
+    assert_eq!(fit_proj.build_number, "2");
+    assert_eq!(fit_proj.versions.len(), 2);
+
+    // Mutate v1.1.0 headline, store listing, and release metadata.
+    fit_proj.slides[0]
+        .texts
+        .get_mut("en-US")
+        .unwrap()
+        .headline = "FitPulse v1.1 AI Coaching".into();
+    fit_proj.store_listings.insert(
+        "en-US".into(),
+        LocalizedStoreListing {
+            app_store_name: "FitPulse AI".into(),
+            app_store_whats_new: "New AI coaching plans.".into(),
+            ..Default::default()
+        },
+    );
+    fit_proj
+        .update_version_meta(
+            "1.1.0",
+            Some("22"),
+            Some(shipapp_core::ReleaseStatus::InReview),
+            Some("Submitted for review"),
+            Some(Some("asc-ver-110".into())),
+            Some(Some("beta".into())),
+        )
+        .unwrap();
+
+    // Switching back to 1.0.0 must preserve its untouched snapshot.
+    fit_proj.switch_version("1.0.0").unwrap();
+    assert_eq!(fit_proj.app_version, "1.0.0");
+    assert_eq!(fit_proj.slides[0].texts["en-US"].headline, orig_headline);
+    assert!(fit_proj.store_listings.is_empty());
+
+    // Switch back to 1.1.0, persist to disk, and verify reload.
+    fit_proj.switch_version("1.1.0").unwrap();
+    assert_eq!(fit_proj.slides[0].texts["en-US"].headline, "FitPulse v1.1 AI Coaching");
+    assert_eq!(fit_proj.build_number, "22");
+    save_project(&fit_rec.path, &fit_proj).unwrap();
+    let reloaded_fit = load_project(&fit_rec.path).unwrap();
+    assert_eq!(reloaded_fit.app_version, "1.1.0");
+    assert_eq!(reloaded_fit.build_number, "22");
+    assert_eq!(reloaded_fit.versions.len(), 2);
+    let v11 = reloaded_fit.active_version_entry().unwrap();
+    assert_eq!(v11.status, shipapp_core::ReleaseStatus::InReview);
+    assert_eq!(v11.apple_version_id.as_deref(), Some("asc-ver-110"));
+    assert_eq!(v11.play_track.as_deref(), Some("beta"));
+
+    // Rename & delete version; deleting the last remaining version must fail.
+    let mut ver_ops = reloaded_fit;
+    ver_ops.rename_version("1.1.0", "1.2.0").unwrap();
+    assert_eq!(ver_ops.app_version, "1.2.0");
+    ver_ops.delete_version("1.2.0").unwrap();
+    assert_eq!(ver_ops.versions.len(), 1);
+    assert_eq!(ver_ops.app_version, "1.0.0");
+    assert!(ver_ops.delete_version("1.0.0").is_err());
+
+    // Legacy .shipapp.json missing app_version/build_number/versions upgrades automatically.
+    let legacy = ShipProject::demo_project();
+    let mut raw_val = serde_json::to_value(&legacy).unwrap();
+    let obj = raw_val.as_object_mut().unwrap();
+    obj.remove("app_version");
+    obj.remove("build_number");
+    obj.remove("versions");
+    let legacy_path = dir.join("legacy.shipapp.json");
+    fs::write(&legacy_path, serde_json::to_string_pretty(&raw_val).unwrap()).unwrap();
+    let upgraded = load_project(&legacy_path).unwrap();
+    assert_eq!(upgraded.app_version, "1.0.0");
+    assert_eq!(upgraded.build_number, "1");
+    assert_eq!(upgraded.versions.len(), 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+
