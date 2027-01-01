@@ -70,6 +70,21 @@ pub enum AiSubTab {
     Gateway,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpSubTab {
+    #[default]
+    StoreSync,
+    Credentials,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpSyncPlatform {
+    #[default]
+    Both,
+    GooglePlay,
+    AppStore,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftRailTab {
     Slides,
@@ -213,6 +228,19 @@ pub struct ShipAppView {
     pub mcp_encrypt_source_path: Option<PathBuf>,
     pub mcp_binary_cmd: String,
     pub mcp_binary_args: Vec<String>,
+    pub mcp_sub_tab: McpSubTab,
+    pub mcp_sync_platform: McpSyncPlatform,
+    pub mcp_sync_all_locales: bool,
+    pub mcp_sync_include_metadata: bool,
+    pub mcp_sync_include_screenshots: bool,
+    pub mcp_sync_include_feature_graphic: bool,
+    pub mcp_sync_include_icon: bool,
+    pub mcp_sync_replace_existing: bool,
+    pub mcp_sync_commit_play: bool,
+    pub mcp_sync_busy: bool,
+    pub mcp_sync_busy_label: String,
+    pub mcp_sync_last_report: Option<String>,
+    pub mcp_apple_versions: Vec<shipapp_mcp::AppStoreVersionSummary>,
 
     // Guard against recursive programmatic updates
     pub syncing_inputs: bool,
@@ -278,6 +306,16 @@ pub struct ShipAppView {
     pub mcp_apple_app_id_input: Entity<InputState>,
     pub mcp_apple_base_url_input: Entity<InputState>,
     pub mcp_binary_path_input: Entity<InputState>,
+    pub mcp_sync_version_id_input: Entity<InputState>,
+    pub mcp_play_title_input: Entity<InputState>,
+    pub mcp_play_short_desc_input: Entity<InputState>,
+    pub mcp_play_full_desc_input: Entity<TextareaState>,
+    pub mcp_apple_name_input: Entity<InputState>,
+    pub mcp_apple_subtitle_input: Entity<InputState>,
+    pub mcp_apple_keywords_input: Entity<InputState>,
+    pub mcp_apple_promo_input: Entity<InputState>,
+    pub mcp_apple_desc_input: Entity<TextareaState>,
+    pub mcp_apple_whats_new_input: Entity<TextareaState>,
 
     // Color pickers
     pub slide_bg_primary_picker: Entity<ColorPickerState>,
@@ -501,6 +539,23 @@ impl ShipAppView {
             shipapp_mcp::config::DEFAULT_APPLE_ASC_API_BASE_URL,
         );
         let mcp_binary_path_input = mk_input(window, cx, "shipapp-mcp");
+        let mcp_sync_version_id_input = mk_input(
+            window,
+            cx,
+            initial_lang.pick(
+                "Tự động tìm bản editable (hoặc nhập version ID)",
+                "Auto-resolve editable version (or paste ID)",
+            ),
+        );
+        let mcp_play_title_input = mk_input(window, cx, "Max 30 chars");
+        let mcp_play_short_desc_input = mk_input(window, cx, "Max 80 chars");
+        let mcp_play_full_desc_input = mk_textarea(window, cx, "Max 4000 chars…", 4);
+        let mcp_apple_name_input = mk_input(window, cx, "Max 30 chars");
+        let mcp_apple_subtitle_input = mk_input(window, cx, "Max 30 chars");
+        let mcp_apple_keywords_input = mk_input(window, cx, "keyword1,keyword2 (max 100)");
+        let mcp_apple_promo_input = mk_input(window, cx, "Max 170 chars");
+        let mcp_apple_desc_input = mk_textarea(window, cx, "Max 4000 chars…", 4);
+        let mcp_apple_whats_new_input = mk_textarea(window, cx, "Release notes / What's New…", 3);
 
         let slide_bg_primary_picker = mk_color(window, cx, HexColor::rgb(13, 12, 34));
         let slide_bg_secondary_picker = mk_color(window, cx, HexColor::rgb(124, 58, 237));
@@ -1013,6 +1068,96 @@ impl ShipAppView {
         subscriptions.push(sub_input(&mcp_vault_pass_input, cx, |_this, _val, cx| {
             cx.notify();
         }));
+        subscriptions.push(sub_input(&mcp_play_title_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_play_title");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .play_title = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&mcp_play_short_desc_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_play_short");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .play_short_description = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_area(&mcp_play_full_desc_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_play_full");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .play_full_description = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&mcp_apple_name_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_name");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_name = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&mcp_apple_subtitle_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_sub");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_subtitle = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&mcp_apple_keywords_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_kw");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_keywords = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_input(&mcp_apple_promo_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_promo");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_promotional_text = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_area(&mcp_apple_desc_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_desc");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_description = val;
+            this.mark_dirty(cx);
+        }));
+        subscriptions.push(sub_area(&mcp_apple_whats_new_input, cx, |this, val, cx| {
+            this.record_undo_coalesced("listing_asc_wn");
+            let loc = this.project.active_locale.clone();
+            this.project
+                .store_listings
+                .entry(loc)
+                .or_default()
+                .app_store_whats_new = val;
+            this.mark_dirty(cx);
+        }));
 
         let built_in = built_in_templates();
         let user_tpls = load_user_templates();
@@ -1138,6 +1283,19 @@ impl ShipAppView {
             mcp_encrypt_source_path: None,
             mcp_binary_cmd,
             mcp_binary_args,
+            mcp_sub_tab: McpSubTab::StoreSync,
+            mcp_sync_platform: McpSyncPlatform::Both,
+            mcp_sync_all_locales: true,
+            mcp_sync_include_metadata: true,
+            mcp_sync_include_screenshots: true,
+            mcp_sync_include_feature_graphic: true,
+            mcp_sync_include_icon: true,
+            mcp_sync_replace_existing: false,
+            mcp_sync_commit_play: false,
+            mcp_sync_busy: false,
+            mcp_sync_busy_label: String::new(),
+            mcp_sync_last_report: None,
+            mcp_apple_versions: Vec::new(),
             syncing_inputs: false,
             _subscriptions: subscriptions,
             app_name_input,
@@ -1199,6 +1357,16 @@ impl ShipAppView {
             mcp_apple_app_id_input,
             mcp_apple_base_url_input,
             mcp_binary_path_input,
+            mcp_sync_version_id_input,
+            mcp_play_title_input,
+            mcp_play_short_desc_input,
+            mcp_play_full_desc_input,
+            mcp_apple_name_input,
+            mcp_apple_subtitle_input,
+            mcp_apple_keywords_input,
+            mcp_apple_promo_input,
+            mcp_apple_desc_input,
+            mcp_apple_whats_new_input,
             slide_bg_primary_picker,
             slide_bg_secondary_picker,
             slide_bg_tertiary_picker,
@@ -1505,6 +1673,7 @@ impl ShipAppView {
                 .update(cx, |s, cx| s.set_value(orot, window, cx));
         }
 
+        self.sync_mcp_listing_inputs(window, cx);
         self.syncing_inputs = false;
     }
 

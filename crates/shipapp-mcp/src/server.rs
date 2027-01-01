@@ -19,8 +19,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::app_store::AppStoreConnectClient;
 use crate::bridge::{
-    AutopublishOptions, autopublish_localized_store_update, export_shipapp_assets,
-    sync_app_store_assets, sync_google_play_assets, validate_shipapp_project,
+    AutopublishOptions, SyncBothStoresOptions, autopublish_localized_store_update,
+    export_shipapp_assets, sync_app_store_assets, sync_both_stores, sync_google_play_assets,
+    validate_shipapp_project,
 };
 use crate::config::StoreConfig;
 use crate::google_play::GooglePlayClient;
@@ -505,7 +506,7 @@ impl McpServer {
                 }),
                 annotations: ToolAnnotations::write(true, false, true),
             },
-            // === ShipApp Studio Bridge (4) ===
+            // === ShipApp Studio Bridge (5) ===
             ToolDefinition {
                 name: "shipapp_validate_project",
                 description: "Validate a local .shipapp.json project against 2026 App Store & Google Play asset compliance rules.",
@@ -561,7 +562,7 @@ impl McpServer {
             },
             ToolDefinition {
                 name: "shipapp_sync_app_store_assets",
-                description: "Export (or reuse an export_dir) and upload ShipApp localized SEO metadata (appInfo name/subtitle + version keywords/promo/description/whatsNew) and iOS/iPadOS screenshots to Apple App Store Connect. Defaults to dry_run=true for safety.",
+                description: "Export (or reuse an export_dir) and upload ShipApp localized SEO metadata (appInfo name/subtitle + version keywords/promo/description/whatsNew) and iOS/iPadOS screenshots to Apple App Store Connect. Auto-resolves editable version_id if omitted. Defaults to dry_run=true for safety.",
                 input_schema: json!({
                     "type": "object",
                     "required": ["project_path"],
@@ -577,6 +578,33 @@ impl McpServer {
                         "include_screenshots": { "type": "boolean", "default": true },
                         "replace_existing": { "type": "boolean", "default": false },
                         "dry_run": { "type": "boolean", "default": true }
+                    }
+                }),
+                annotations: ToolAnnotations::write(false, false, true),
+            },
+            ToolDefinition {
+                name: "shipapp_sync_both_stores",
+                description: "Export once and sync localized store listings (titles, subtitles, short/full descriptions, keywords, promotional text, what's new) AND images (screenshots, Google Play Feature Graphic & App Icon) to BOTH Apple App Store Connect and Google Play Console in one call. Auto-resolves editable App Store version_id if omitted. Defaults to dry_run=true and commit_google_play=false.",
+                input_schema: json!({
+                    "type": "object",
+                    "required": ["project_path"],
+                    "properties": {
+                        "project_path": { "type": "string" },
+                        "platforms": { "type": "array", "items": { "type": "string", "enum": ["both", "google_play", "app_store"] }, "default": ["both"] },
+                        "locales": { "type": "array", "items": { "type": "string" } },
+                        "package_name": { "type": "string" },
+                        "app_id": { "type": "string" },
+                        "app_info_id": { "type": "string" },
+                        "version_id": { "type": "string" },
+                        "targets": { "type": "array", "items": { "type": "string" } },
+                        "include_metadata": { "type": "boolean", "default": true },
+                        "include_screenshots": { "type": "boolean", "default": true },
+                        "include_feature_graphic": { "type": "boolean", "default": true },
+                        "include_icon": { "type": "boolean", "default": true },
+                        "replace_existing": { "type": "boolean", "default": false },
+                        "commit_google_play": { "type": "boolean", "default": false },
+                        "dry_run": { "type": "boolean", "default": true },
+                        "skip_validation": { "type": "boolean", "default": false }
                     }
                 }),
                 annotations: ToolAnnotations::write(false, false, true),
@@ -1356,6 +1384,33 @@ impl McpServer {
                     opt_bool("include_screenshots", true),
                     opt_bool("replace_existing", false),
                     opt_bool("dry_run", true),
+                )
+                .await
+            }
+            "shipapp_sync_both_stores" => {
+                let platforms = opt_str_vec("platforms").unwrap_or_else(|| vec!["both".to_string()]);
+                let opts = SyncBothStoresOptions {
+                    platforms,
+                    locales: opt_str_vec("locales"),
+                    package_name: opt_str("package_name").map(ToString::to_string),
+                    app_id: opt_str("app_id").map(ToString::to_string),
+                    app_info_id: opt_str("app_info_id").map(ToString::to_string),
+                    version_id: opt_str("version_id").map(ToString::to_string),
+                    targets: opt_str_vec("targets"),
+                    include_metadata: opt_bool("include_metadata", true),
+                    include_screenshots: opt_bool("include_screenshots", true),
+                    include_feature_graphic: opt_bool("include_feature_graphic", true),
+                    include_icon: opt_bool("include_icon", true),
+                    replace_existing: opt_bool("replace_existing", false),
+                    commit_google_play: opt_bool("commit_google_play", false),
+                    dry_run: opt_bool("dry_run", true),
+                    skip_validation: opt_bool("skip_validation", false),
+                };
+                sync_both_stores(
+                    &self.gplay,
+                    &self.asc,
+                    Path::new(req_str("project_path")?),
+                    &opts,
                 )
                 .await
             }

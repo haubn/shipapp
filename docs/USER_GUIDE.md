@@ -315,16 +315,15 @@ Fastlane directories generated automatically with `--layout both` (or `fastlane`
 
 ## 11. MCP Configuration Tab (`Cmd/Ctrl+6`), Encrypted Vault & Auto-Publishing
 
-ShipApp includes a dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) plus a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **48 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
+ShipApp includes a dedicated **`MCP`** Studio tab (**`Cmd/Ctrl+6`**) plus a pure-Rust headless **Model Context Protocol (MCP)** stdio server (`shipapp-mcp` or `shipapp mcp`) with **49 tools**, **4 resources**, and **4 prompts** connecting AI assistants (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) directly to **Google Play Console** and **Apple App Store Connect**.
 
-### Configuring MCP Safely Inside ShipApp Studio
+### Configuring & Syncing Stores Safely Inside ShipApp Studio
 1. Open the **`MCP`** tab (**`Cmd/Ctrl+6`**).
-2. **Encrypted Credential Vault (`AES-256-GCM`)**: enter a strong **Master Passphrase** (and confirm), then click **Save Encrypted** to store credentials in `~/.config/shipapp/mcp_vault.enc` (`PBKDF2-HMAC-SHA256`, 210k rounds, atomic `0600` write; removes any old plaintext `mcp_config.json`). Click **Lock & Wipe RAM** anytime to zeroize in-memory keys and passphrases.
-3. **Store Credentials**: configure **Google Play Console** (package name + `.json` or `.shipapp.enc` path, or click **Import into Vault**) and **Apple App Store Connect** (masked Issuer ID, Key ID, App ID + `.p8` or `.shipapp.enc` path, or **Import into Vault**). Embedded private keys are **refused** in unencrypted config files.
+2. **`Sync & Update Stores` sub-tab**: edit localized titles, subtitles, short/full descriptions, keywords, promotional text, and What's New with live character counters (`X/30`, `X/80`, `X/100`, `X/170`, `X/4000`), use **Play → Apple** / **Apple → Play** mirroring or **Pull from Store(s)**, select platforms & content toggles (metadata, screenshots, Feature Graphic, icon), click **Fetch Versions** to pick an Apple version (or leave blank to auto-resolve the editable version), then run **Dry-Run Preview** before **Sync Live to Store(s)**.
+3. **`Credentials & Clients` sub-tab**: manage **Encrypted Credential Vault (`AES-256-GCM`)** (`~/.config/shipapp/mcp_vault.enc`, `PBKDF2-HMAC-SHA256` 210k rounds, atomic `0600` write), configure Google Play & Apple keys (or **Import into Vault**), click **Lock & Wipe RAM** anytime, inspect redacted diagnostics, and copy 1-click secret-free client configs for `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code`, or `VS Code`.
 4. **Standalone File Encryptor (`.shipapp.enc`)**: pick any `.json` or `.p8` key file in the left sidebar card to encrypt it with `AES-256-GCM` or decrypt it back to `0600`. `shipapp-mcp` decrypts `.shipapp.enc` files directly in memory when `SHIPAPP_VAULT_PASSPHRASE` is set.
-5. **Verify & Copy Client Config**: click **Verify Auth** to inspect redacted RSA/P-256 diagnostics, then choose `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code`, or `VS Code`, toggle **Vault Mode** or **File Paths**, and click **Copy Client Config** (never embeds secrets!).
 
-### Quick Verification & CLI Encryption
+### Quick Verification, Encryption & Dual-Store CLI Sync
 ```bash
 # Safely validate Google Play, App Store Connect, and Vault status (zero secrets printed)
 shipapp mcp check-auth
@@ -333,6 +332,10 @@ shipapp mcp check-auth
 # Encrypt / decrypt standalone credential files (reads SHIPAPP_VAULT_PASSPHRASE)
 shipapp mcp encrypt-file ./play-service-account.json
 shipapp mcp decrypt-file ./play-service-account.json.shipapp.enc --out ./play-sa.json
+
+# Dry-run sync of metadata + images to BOTH Apple App Store & Google Play (auto-resolves Apple version_id)
+shipapp mcp sync-stores ./my-app.shipapp.json --platform both
+# Add --live (and optionally --commit-play) for live uploads
 
 # Print a secret-free client config snippet
 shipapp mcp client-config --client antigravity --vault-mode
@@ -353,4 +356,4 @@ shipapp-mcp
 ### Related Documentation
 - **[README](../README.md)** — Project overview, 2026 store specs table, and CI/CD badges.
 - **[AI Integration Reference](AI.md)** — All 5 AI providers, environment variables, `ai_config.json` (`0600`), and CLI flags.
-- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 48-tool reference.
+- **[MCP Server Reference](MCP.md)** — Credential setup, IDE/agent configs, and full 49-tool reference.

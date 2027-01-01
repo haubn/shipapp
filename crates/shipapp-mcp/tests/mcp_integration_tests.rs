@@ -723,7 +723,7 @@ fn mcp_stdio_protocol_tools_resources_prompts_and_bridge() {
     // 15 messages minus 1 notification = 14 responses
     assert_eq!(lines.len(), 14);
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
-    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 48);
+    assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 49);
     assert_eq!(lines[3]["result"]["resources"].as_array().unwrap().len(), 4);
     assert_eq!(lines[7]["result"]["prompts"].as_array().unwrap().len(), 4);
 
@@ -1305,5 +1305,383 @@ fn mcp_encrypted_vault_transparent_enc_files_and_client_snippets() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn mcp_sync_both_stores_auto_version_and_pull_listings() {
+    run_async(async {
+        use shipapp_core::LocalizedStoreListing;
+        use shipapp_mcp::{AppStoreConnectClient, GooglePlayClient, bridge};
+
+        let tmp = unique_temp_path("dual_sync");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let proj_path = tmp.join("app.shipapp.json");
+        let mut proj = ShipProject::demo_project();
+        proj.bundle_id = "com.test.dualsync".to_string();
+        proj.slides.truncate(2);
+        proj.enabled_targets = vec![DeviceTarget::IosPhone63, DeviceTarget::PlayPhonePortrait];
+        proj.export.include_app_store_icon = false;
+        proj.export.include_google_play_icon = false;
+        proj.export.include_ios_iconset = false;
+        proj.export.include_android_mipmap = false;
+        proj.export.create_zip = false;
+        proj.store_listings.insert(
+            "en-US".to_string(),
+            LocalizedStoreListing {
+                app_store_name: "DualSync EN".to_string(),
+                app_store_subtitle: "Sync fast".to_string(),
+                app_store_keywords: "sync,store,mcp".to_string(),
+                app_store_promotional_text: "Promo EN".to_string(),
+                app_store_description: "Full EN App Store description.".to_string(),
+                app_store_whats_new: "Dual-store MCP sync.".to_string(),
+                play_title: "DualSync Play EN".to_string(),
+                play_short_description: "Fast Play sync EN.".to_string(),
+                play_full_description: "Full EN Google Play description.".to_string(),
+            },
+        );
+        proj.store_listings.insert(
+            "vi".to_string(),
+            LocalizedStoreListing {
+                app_store_name: "DualSync VI".to_string(),
+                app_store_subtitle: "Đồng bộ nhanh".to_string(),
+                app_store_keywords: "dongbo,store,mcp".to_string(),
+                app_store_promotional_text: "Ưu đãi VI".to_string(),
+                app_store_description: "Mô tả đầy đủ App Store tiếng Việt.".to_string(),
+                app_store_whats_new: "Đồng bộ 2 Store qua MCP.".to_string(),
+                play_title: "DualSync Play VI".to_string(),
+                play_short_description: "Đồng bộ Play nhanh VI.".to_string(),
+                play_full_description: "Mô tả đầy đủ Google Play tiếng Việt.".to_string(),
+            },
+        );
+        save_project(&proj_path, &proj).unwrap();
+
+        let base_slot = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let base_slot_c = base_slot.clone();
+
+        let (base_url, recorded) = spawn_mock_http(move |req| {
+            let path = req.path_and_query.as_str();
+            let path_only = path.split('?').next().unwrap_or(path);
+
+            // Google Play OAuth & Android Publisher v3
+            if path_only == "/oauth/token" {
+                return (
+                    200,
+                    json!({ "access_token": "tok-dual", "expires_in": 3600 }).to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "POST" && path_only.ends_with("/edits") {
+                return (200, json!({ "id": "edit-dual" }).to_string(), vec![]);
+            }
+            if req.method == "GET" && path_only.ends_with("/edits/edit-dual/listings") {
+                return (
+                    200,
+                    json!({
+                        "listings": [
+                            {
+                                "language": "en-US",
+                                "title": "Remote Play EN",
+                                "shortDescription": "Remote Play short EN",
+                                "fullDescription": "Remote Play full EN"
+                            },
+                            {
+                                "language": "vi",
+                                "title": "Remote Play VI",
+                                "shortDescription": "Remote Play short VI",
+                                "fullDescription": "Remote Play full VI"
+                            }
+                        ]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PUT" && path_only.contains("/edits/edit-dual/listings/") {
+                return (200, json!({ "ok": true }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only.starts_with("/upload/androidpublisher/v3/") {
+                return (200, json!({ "image": { "id": "gp-dual-img" } }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only.ends_with("/edits/edit-dual:validate") {
+                return (200, json!({ "id": "edit-dual" }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only.ends_with("/edits/edit-dual:commit") {
+                return (200, json!({ "id": "edit-dual" }).to_string(), vec![]);
+            }
+            if req.method == "DELETE" && path_only.ends_with("/edits/edit-dual") {
+                return (204, String::new(), vec![]);
+            }
+
+            // Apple App Store Connect v1
+            if req.method == "GET" && path_only == "/v1/apps/1001/appStoreVersions" {
+                return (
+                    200,
+                    json!({
+                        "data": [
+                            {
+                                "id": "ver-live",
+                                "attributes": {
+                                    "versionString": "1.0.0",
+                                    "platform": "IOS",
+                                    "appStoreState": "READY_FOR_SALE"
+                                }
+                            },
+                            {
+                                "id": "ver-auto-1",
+                                "attributes": {
+                                    "versionString": "1.1.0",
+                                    "platform": "IOS",
+                                    "appStoreState": "PREPARE_FOR_SUBMISSION"
+                                }
+                            }
+                        ]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "GET" && path_only.ends_with("/appInfos") {
+                return (
+                    200,
+                    json!({
+                        "data": [{ "id": "info-1", "attributes": { "appStoreState": "PREPARE_FOR_SUBMISSION" } }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "GET" && path_only.ends_with("/appInfoLocalizations") {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "ail-en",
+                            "attributes": {
+                                "locale": "en-US",
+                                "name": "Remote Apple EN",
+                                "subtitle": "Remote Apple sub"
+                            }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PATCH" && path_only.starts_with("/v1/appInfoLocalizations/") {
+                return (200, json!({ "data": { "id": "ail-en" } }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only == "/v1/appInfoLocalizations" {
+                return (201, json!({ "data": { "id": "ail-vi" } }).to_string(), vec![]);
+            }
+            if req.method == "GET"
+                && path_only == "/v1/appStoreVersions/ver-auto-1/appStoreVersionLocalizations"
+            {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "vl-en",
+                            "attributes": {
+                                "locale": "en-US",
+                                "description": "Remote Apple desc EN",
+                                "keywords": "remote,apple,kw",
+                                "promotionalText": "Remote promo",
+                                "whatsNew": "Remote notes"
+                            }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PATCH" && path_only.starts_with("/v1/appStoreVersionLocalizations/") {
+                return (200, json!({ "data": { "id": "vl-en" } }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only == "/v1/appStoreVersionLocalizations" {
+                return (201, json!({ "data": { "id": "vl-vi" } }).to_string(), vec![]);
+            }
+            if req.method == "GET" && path_only.contains("/appScreenshotSets") {
+                return (200, json!({ "data": [] }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only == "/v1/appScreenshotSets" {
+                return (201, json!({ "data": { "id": "set-dual" } }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only == "/v1/appScreenshots" {
+                let b = base_slot_c.try_lock().map(|g| g.clone()).unwrap_or_default();
+                let req_json: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+                let file_size = req_json["data"]["attributes"]["fileSize"]
+                    .as_u64()
+                    .unwrap_or(0);
+                return (
+                    201,
+                    json!({
+                        "data": {
+                            "id": "shot-dual",
+                            "attributes": {
+                                "uploadOperations": [{
+                                    "method": "PUT",
+                                    "url": format!("{b}/presigned/shot"),
+                                    "offset": 0,
+                                    "length": file_size,
+                                    "requestHeaders": []
+                                }]
+                            }
+                        }
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PUT" && path_only == "/presigned/shot" {
+                return (200, String::new(), vec![]);
+            }
+            if req.method == "PATCH" && path_only.starts_with("/v1/appScreenshots/") {
+                return (200, json!({ "data": { "id": "shot-dual" } }).to_string(), vec![]);
+            }
+            (
+                404,
+                json!({ "error": format!("unmocked {} {}", req.method, path) }).to_string(),
+                vec![],
+            )
+        })
+        .await;
+        *base_slot.lock().await = base_url.clone();
+
+        let sa = GoogleServiceAccount {
+            client_email: "dual-bot@example.iam.gserviceaccount.com".to_string(),
+            private_key: synthetic_google_rsa_pem(),
+            token_uri: Some(format!("{base_url}/oauth/token")),
+            project_id: Some("mock-dual".to_string()),
+        };
+        let cfg = StoreConfig {
+            google_play: GooglePlayConfig {
+                service_account_json: Some(serde_json::to_string(&sa).unwrap()),
+                default_package_name: Some("com.test.dualsync".to_string()),
+                api_base_url: base_url.clone(),
+                token_url_override: Some(format!("{base_url}/oauth/token")),
+                ..Default::default()
+            },
+            app_store: AppStoreConnectConfig {
+                issuer_id: Some("12345678-1234-1234-1234-1234567890ab".to_string()),
+                key_id: Some("KEY1234567".to_string()),
+                private_key_pem: Some(synthetic_apple_p8_without_pubkey().1),
+                default_app_id: Some("1001".to_string()),
+                api_base_url: base_url.clone(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let server = McpServer::new(cfg.clone());
+
+        // 1. Dry-run preview must make zero write HTTP calls and mark version_auto_resolve=true
+        let (dry, err) = call_tool_json(
+            &server,
+            1,
+            "shipapp_sync_both_stores",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "platforms": ["both"],
+                "dry_run": true
+            }),
+        )
+        .await;
+        assert!(!err, "dry_run failed: {dry}");
+        assert_eq!(dry["all_succeeded"], true);
+        assert_eq!(dry["dry_run"], true);
+        assert_eq!(dry["google_play"]["planned_metadata"].as_array().unwrap().len(), 2);
+        assert_eq!(dry["app_store"]["planned_metadata"].as_array().unwrap().len(), 2);
+        assert_eq!(dry["app_store"]["version_auto_resolve"], true);
+        {
+            let reqs = recorded.lock().await;
+            assert!(
+                !reqs
+                    .iter()
+                    .any(|r| matches!(r.method.as_str(), "PUT" | "POST" | "PATCH")),
+                "dry_run must not issue write requests, got: {reqs:?}"
+            );
+        }
+
+        // 2. Live sync omitting version_id auto-resolves ver-auto-1 and commits Play edit
+        recorded.lock().await.clear();
+        let (live, err) = call_tool_json(
+            &server,
+            2,
+            "shipapp_sync_both_stores",
+            json!({
+                "project_path": proj_path.display().to_string(),
+                "platforms": ["both"],
+                "dry_run": false,
+                "commit_google_play": true
+            }),
+        )
+        .await;
+        assert!(!err, "live dual sync failed: {live}");
+        assert_eq!(live["all_succeeded"], true);
+        assert_eq!(live["google_play"]["committed"], true);
+        assert_eq!(live["app_store"]["version_id"], "ver-auto-1");
+        assert_eq!(live["google_play"]["metadata_updated"].as_array().unwrap().len(), 2);
+        assert_eq!(live["app_store"]["metadata_updated"].as_array().unwrap().len(), 2);
+        assert_eq!(live["app_store"]["app_info_updated"].as_array().unwrap().len(), 2);
+        {
+            let reqs = recorded.lock().await;
+            assert!(reqs.iter().any(|r| {
+                r.method == "GET" && r.path_and_query.starts_with("/v1/apps/1001/appStoreVersions")
+            }));
+            assert!(reqs.iter().any(|r| r.path_and_query.ends_with("/edits/edit-dual:commit")));
+            assert!(reqs.iter().any(|r| {
+                r.method == "PUT" && r.path_and_query.ends_with("/edits/edit-dual/listings/en-US")
+            }));
+            assert!(reqs.iter().any(|r| {
+                r.method == "PUT" && r.path_and_query.ends_with("/edits/edit-dual/listings/vi")
+            }));
+            assert!(reqs.iter().any(|r| {
+                r.method == "PATCH" && r.path_and_query == "/v1/appInfoLocalizations/ail-en"
+            }));
+            assert!(reqs.iter().any(|r| {
+                r.method == "POST" && r.path_and_query == "/v1/appInfoLocalizations"
+            }));
+            assert!(reqs.iter().any(|r| {
+                r.method == "PATCH"
+                    && r.path_and_query == "/v1/appStoreVersionLocalizations/vl-en"
+            }));
+            assert!(reqs.iter().any(|r| {
+                r.method == "POST" && r.path_and_query == "/v1/appStoreVersionLocalizations"
+            }));
+            for pr in reqs.iter().filter(|r| r.path_and_query == "/presigned/shot") {
+                assert!(!pr.headers.contains_key("authorization"));
+            }
+        }
+
+        // 3. Pull merged listings from both stores (also auto-resolving ver-auto-1)
+        let http = reqwest::Client::new();
+        let gplay = GooglePlayClient::new(cfg.google_play.clone(), http.clone());
+        let asc = AppStoreConnectClient::new(cfg.app_store.clone(), http);
+        let pulled = bridge::pull_store_listings(
+            &gplay,
+            &asc,
+            Some("com.test.dualsync"),
+            Some("1001"),
+            None,
+            None,
+            &["both".to_string()],
+        )
+        .await
+        .expect("pull_store_listings failed");
+        assert_eq!(pulled.summary["resolved_version_id"], "ver-auto-1");
+        assert!(pulled.summary["errors"].as_array().unwrap().is_empty());
+        let en = pulled.listings.get("en-US").expect("missing merged en-US");
+        assert_eq!(en.play_title, "Remote Play EN");
+        assert_eq!(en.play_short_description, "Remote Play short EN");
+        assert_eq!(en.play_full_description, "Remote Play full EN");
+        assert_eq!(en.app_store_name, "Remote Apple EN");
+        assert_eq!(en.app_store_subtitle, "Remote Apple sub");
+        assert_eq!(en.app_store_description, "Remote Apple desc EN");
+        assert_eq!(en.app_store_keywords, "remote,apple,kw");
+        assert_eq!(en.app_store_promotional_text, "Remote promo");
+        assert_eq!(en.app_store_whats_new, "Remote notes");
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    });
+}
+
 
 

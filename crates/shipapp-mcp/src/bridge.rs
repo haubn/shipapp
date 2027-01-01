@@ -1,12 +1,13 @@
 use anyhow::{Context, Result, bail};
+use serde::Serialize;
 use serde_json::{Value, json};
 use shipapp_ai::{
     AiClient, LocalizedPackRequest, apply_localized_pack_to_project, expand_locale_selector,
     generate_localized_store_pack,
 };
 use shipapp_core::{
-    DeviceTarget, ExportLayout, LocalizedStoreListing, OutputFormat, RenderEngine, StorePlatform,
-    UiLang, ValidationSeverity, apple_fastlane_locale, export_project, load_project,
+    DeviceTarget, ExportLayout, LocalizedStoreListing, OutputFormat, RenderEngine, ShipProject,
+    StorePlatform, UiLang, ValidationSeverity, apple_fastlane_locale, export_project, load_project,
     play_fastlane_locale, save_project, validate_project,
 };
 use std::collections::BTreeMap;
@@ -140,8 +141,9 @@ fn sorted_image_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn ensure_fastlane_export(
-    project_path: &Path,
+fn ensure_fastlane_export_for_project(
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
     export_dir: Option<&Path>,
     tag: &str,
 ) -> Result<(PathBuf, bool)> {
@@ -152,14 +154,13 @@ fn ensure_fastlane_export(
         return Ok((existing.to_path_buf(), false));
     }
     let dir = temp_export_dir(tag);
-    let _ = export_shipapp_assets(
-        project_path,
-        Some(&dir),
-        Some("fastlane"),
-        Some("png"),
-        Some(false),
-        None,
-    )?;
+    let mut exp_proj = project.clone();
+    exp_proj.export.output_dir = dir.to_string_lossy().to_string();
+    exp_proj.export.layout = ExportLayout::Fastlane;
+    exp_proj.export.image_format = OutputFormat::Png;
+    exp_proj.export.create_zip = false;
+    let mut engine = RenderEngine::new();
+    let _ = export_project(&mut engine, &exp_proj, assets_base_dir, |_| {})?;
     Ok((dir, true))
 }
 
@@ -168,10 +169,95 @@ fn non_empty_str(s: &str) -> Option<&str> {
     if t.is_empty() { None } else { Some(t) }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AppStoreVersionSummary {
+    pub id: String,
+    pub version_string: String,
+    pub platform: String,
+    pub state: String,
+    pub editable: bool,
+}
+
+pub fn is_editable_app_store_state(state: &str) -> bool {
+    matches!(
+        state,
+        "PREPARE_FOR_SUBMISSION"
+            | "DEVELOPER_REJECTED"
+            | "REJECTED"
+            | "METADATA_REJECTED"
+            | "WAITING_FOR_REVIEW"
+    )
+}
+
+pub async fn fetch_app_store_versions(
+    asc: &AppStoreConnectClient,
+    app_id: Option<&str>,
+) -> Result<Vec<AppStoreVersionSummary>> {
+    let resp = asc.list_versions(app_id, Some("IOS"), None, Some(20)).await?;
+    let mut versions = Vec::new();
+    if let Some(arr) = resp.get("data").and_then(Value::as_array) {
+        for item in arr {
+            let Some(id) = item.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let attrs = item.get("attributes");
+            let version_string = attrs
+                .and_then(|a| a.get("versionString"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let platform = attrs
+                .and_then(|a| a.get("platform"))
+                .and_then(Value::as_str)
+                .unwrap_or("IOS")
+                .to_string();
+            let state = attrs
+                .and_then(|a| a.get("appStoreState"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let editable = is_editable_app_store_state(&state);
+            versions.push(AppStoreVersionSummary {
+                id: id.to_string(),
+                version_string,
+                platform,
+                state,
+                editable,
+            });
+        }
+    }
+    Ok(versions)
+}
+
+pub async fn resolve_editable_version_id(
+    asc: &AppStoreConnectClient,
+    app_id: Option<&str>,
+    explicit_version_id: Option<&str>,
+) -> Result<String> {
+    if let Some(v) = explicit_version_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(v.to_string());
+    }
+    let versions = fetch_app_store_versions(asc, app_id).await?;
+    if let Some(v) = versions
+        .iter()
+        .find(|v| v.state == "PREPARE_FOR_SUBMISSION")
+    {
+        return Ok(v.id.clone());
+    }
+    if let Some(v) = versions.iter().find(|v| v.editable) {
+        return Ok(v.id.clone());
+    }
+    bail!(
+        "No editable iOS App Store version found. Provide version_id explicitly or create a new version in App Store Connect."
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
-pub async fn sync_google_play_assets(
+pub async fn sync_google_play_project_data(
     gplay: &GooglePlayClient,
-    project_path: &Path,
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
+    project_label: &str,
     package_name: Option<&str>,
     export_dir: Option<&Path>,
     locales_filter: Option<Vec<String>>,
@@ -184,10 +270,9 @@ pub async fn sync_google_play_assets(
     commit: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let project = load_project(project_path)?;
     let needs_files = include_screenshots || include_feature_graphic || include_icon;
     let (resolved_dir, is_temp) = if needs_files {
-        ensure_fastlane_export(project_path, export_dir, "gplay")?
+        ensure_fastlane_export_for_project(project, assets_base_dir, export_dir, "gplay")?
     } else {
         (PathBuf::new(), false)
     };
@@ -290,7 +375,7 @@ pub async fn sync_google_play_assets(
         return Ok(json!({
             "dry_run": true,
             "package_name": pkg,
-            "project_path": project_path.display().to_string(),
+            "project_path": project_label,
             "planned_metadata": metadata_plan_json,
             "planned_uploads": plan_json,
             "total_files": plan.iter().map(|(_, _, f)| f.len()).sum::<usize>(),
@@ -386,6 +471,43 @@ pub async fn sync_google_play_assets(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_google_play_assets(
+    gplay: &GooglePlayClient,
+    project_path: &Path,
+    package_name: Option<&str>,
+    export_dir: Option<&Path>,
+    locales_filter: Option<Vec<String>>,
+    include_metadata: bool,
+    include_screenshots: bool,
+    include_feature_graphic: bool,
+    include_icon: bool,
+    ai_generated_state: Option<&str>,
+    replace_existing: bool,
+    commit: bool,
+    dry_run: bool,
+) -> Result<Value> {
+    let project = load_project(project_path)?;
+    sync_google_play_project_data(
+        gplay,
+        &project,
+        project_path.parent(),
+        &project_path.display().to_string(),
+        package_name,
+        export_dir,
+        locales_filter,
+        include_metadata,
+        include_screenshots,
+        include_feature_graphic,
+        include_icon,
+        ai_generated_state,
+        replace_existing,
+        commit,
+        dry_run,
+    )
+    .await
+}
+
 fn device_target_to_asc_display_type(target: DeviceTarget) -> Option<&'static str> {
     match target {
         DeviceTarget::IosPhone63 | DeviceTarget::IosPhone69 => Some("APP_IPHONE_67"),
@@ -408,9 +530,11 @@ fn parse_device_target(name: &str) -> Result<DeviceTarget> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub async fn sync_app_store_assets(
+pub async fn sync_app_store_project_data(
     asc: &AppStoreConnectClient,
-    project_path: &Path,
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
+    project_label: &str,
     app_id: Option<&str>,
     app_info_id: Option<&str>,
     version_id: Option<&str>,
@@ -422,9 +546,8 @@ pub async fn sync_app_store_assets(
     replace_existing: bool,
     dry_run: bool,
 ) -> Result<Value> {
-    let project = load_project(project_path)?;
     let (resolved_dir, is_temp) = if include_screenshots {
-        ensure_fastlane_export(project_path, export_dir, "asc")?
+        ensure_fastlane_export_for_project(project, assets_base_dir, export_dir, "asc")?
     } else {
         (PathBuf::new(), false)
     };
@@ -534,19 +657,24 @@ pub async fn sync_app_store_assets(
             "app_id": app_id,
             "app_info_id": app_info_id,
             "version_id": version_id,
-            "project_path": project_path.display().to_string(),
+            "version_auto_resolve": version_id.map(str::trim).is_none_or(str::is_empty),
+            "project_path": project_label,
             "planned_metadata": metadata_plan_json,
             "planned_uploads": plan_json,
             "total_files": plan.values().map(|v| v.len()).sum::<usize>(),
         }));
     }
 
-    let vid = version_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            anyhow::anyhow!("version_id is required when dry_run=false for App Store Connect sync")
-        })?;
+    let vid_res = resolve_editable_version_id(asc, app_id, version_id).await;
+    let vid = match vid_res {
+        Ok(v) => v,
+        Err(e) => {
+            if is_temp {
+                let _ = fs::remove_dir_all(&resolved_dir);
+            }
+            return Err(e);
+        }
+    };
 
     let mut metadata_updated = Vec::new();
     let mut app_info_updated = Vec::new();
@@ -554,7 +682,7 @@ pub async fn sync_app_store_assets(
     let mut results = Vec::new();
     let sync_res: Result<()> = async {
         // Resolve/create version localization ID per apple_locale
-        let existing_locs = asc.list_version_localizations(vid).await?;
+        let existing_locs = asc.list_version_localizations(&vid).await?;
         let mut loc_ids: BTreeMap<String, String> = BTreeMap::new();
         if let Some(arr) = existing_locs.get("data").and_then(Value::as_array) {
             for item in arr {
@@ -580,7 +708,7 @@ pub async fn sync_app_store_assets(
                 let up = asc
                     .upsert_version_localization(
                         existing_id,
-                        Some(vid),
+                        Some(&vid),
                         Some(apple_loc),
                         non_empty_str(&listing.app_store_description),
                         non_empty_str(&listing.app_store_keywords),
@@ -636,7 +764,7 @@ pub async fn sync_app_store_assets(
                 let created = asc
                     .upsert_version_localization(
                         None,
-                        Some(vid),
+                        Some(&vid),
                         Some(apple_loc),
                         None,
                         None,
@@ -699,6 +827,373 @@ pub async fn sync_app_store_assets(
         "warnings": warnings,
         "uploaded": results,
     }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_app_store_assets(
+    asc: &AppStoreConnectClient,
+    project_path: &Path,
+    app_id: Option<&str>,
+    app_info_id: Option<&str>,
+    version_id: Option<&str>,
+    export_dir: Option<&Path>,
+    locales_filter: Option<Vec<String>>,
+    targets_filter: Option<Vec<String>>,
+    include_metadata: bool,
+    include_screenshots: bool,
+    replace_existing: bool,
+    dry_run: bool,
+) -> Result<Value> {
+    let project = load_project(project_path)?;
+    sync_app_store_project_data(
+        asc,
+        &project,
+        project_path.parent(),
+        &project_path.display().to_string(),
+        app_id,
+        app_info_id,
+        version_id,
+        export_dir,
+        locales_filter,
+        targets_filter,
+        include_metadata,
+        include_screenshots,
+        replace_existing,
+        dry_run,
+    )
+    .await
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncBothStoresOptions {
+    pub platforms: Vec<String>,
+    pub locales: Option<Vec<String>>,
+    pub package_name: Option<String>,
+    pub app_id: Option<String>,
+    pub app_info_id: Option<String>,
+    pub version_id: Option<String>,
+    pub targets: Option<Vec<String>>,
+    pub include_metadata: bool,
+    pub include_screenshots: bool,
+    pub include_feature_graphic: bool,
+    pub include_icon: bool,
+    pub replace_existing: bool,
+    pub commit_google_play: bool,
+    pub dry_run: bool,
+    pub skip_validation: bool,
+}
+
+impl Default for SyncBothStoresOptions {
+    fn default() -> Self {
+        Self {
+            platforms: vec!["both".to_string()],
+            locales: None,
+            package_name: None,
+            app_id: None,
+            app_info_id: None,
+            version_id: None,
+            targets: None,
+            include_metadata: true,
+            include_screenshots: true,
+            include_feature_graphic: true,
+            include_icon: true,
+            replace_existing: false,
+            commit_google_play: false,
+            dry_run: true,
+            skip_validation: false,
+        }
+    }
+}
+
+fn platform_flags(platforms: &[String]) -> (bool, bool) {
+    if platforms.is_empty() {
+        return (true, true);
+    }
+    let want_play = platforms.iter().any(|p| {
+        matches!(
+            p.trim().to_ascii_lowercase().as_str(),
+            "google_play" | "play" | "android" | "both" | "all"
+        )
+    });
+    let want_asc = platforms.iter().any(|p| {
+        matches!(
+            p.trim().to_ascii_lowercase().as_str(),
+            "app_store" | "apple" | "ios" | "both" | "all"
+        )
+    });
+    (want_play, want_asc)
+}
+
+/// Exports Fastlane assets once and syncs metadata + images across both Google Play and App Store Connect.
+pub async fn sync_both_stores_for_project(
+    gplay: &GooglePlayClient,
+    asc: &AppStoreConnectClient,
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
+    project_label: &str,
+    opts: &SyncBothStoresOptions,
+) -> Result<Value> {
+    let (want_play, want_asc) = platform_flags(&opts.platforms);
+    if !want_play && !want_asc {
+        bail!("No valid target platforms specified (use google_play, app_store, or both)");
+    }
+
+    let report = validate_project(project, assets_base_dir);
+    let validation_json = json!({
+        "is_ready": report.is_ready(),
+        "pass_count": report.pass_count(),
+        "warning_count": report.warning_count(),
+        "error_count": report.error_count(),
+    });
+    if !opts.dry_run && !opts.skip_validation && !report.is_ready() {
+        let errs: Vec<String> = report
+            .items
+            .iter()
+            .filter(|i| i.severity == ValidationSeverity::Error)
+            .map(|i| format!("{}: {}", i.code, i.title(UiLang::En)))
+            .collect();
+        bail!(
+            "Project validation failed before live store sync: {}",
+            errs.join("; ")
+        );
+    }
+
+    let needs_files =
+        opts.include_screenshots || (want_play && (opts.include_feature_graphic || opts.include_icon));
+    let (shared_export_dir, is_temp) = if needs_files {
+        ensure_fastlane_export_for_project(project, assets_base_dir, None, "sync_both")?
+    } else {
+        (PathBuf::new(), false)
+    };
+    let shared_opt = needs_files.then_some(shared_export_dir.as_path());
+
+    let selected_locales: Vec<String> = match &opts.locales {
+        Some(list) if !list.is_empty() => list.clone(),
+        _ => project.locales.iter().map(|l| l.code.clone()).collect(),
+    };
+
+    let mut all_succeeded = true;
+    let gplay_json = if want_play {
+        match sync_google_play_project_data(
+            gplay,
+            project,
+            assets_base_dir,
+            project_label,
+            opts.package_name.as_deref(),
+            shared_opt,
+            Some(selected_locales.clone()),
+            opts.include_metadata,
+            opts.include_screenshots,
+            opts.include_feature_graphic,
+            opts.include_icon,
+            None,
+            opts.replace_existing,
+            opts.commit_google_play,
+            opts.dry_run,
+        )
+        .await
+        {
+            Ok(v) => Some(v),
+            Err(e) => {
+                all_succeeded = false;
+                Some(json!({ "error": e.to_string() }))
+            }
+        }
+    } else {
+        None
+    };
+
+    let asc_json = if want_asc {
+        match sync_app_store_project_data(
+            asc,
+            project,
+            assets_base_dir,
+            project_label,
+            opts.app_id.as_deref(),
+            opts.app_info_id.as_deref(),
+            opts.version_id.as_deref(),
+            shared_opt,
+            Some(selected_locales.clone()),
+            opts.targets.clone(),
+            opts.include_metadata,
+            opts.include_screenshots,
+            opts.replace_existing,
+            opts.dry_run,
+        )
+        .await
+        {
+            Ok(v) => Some(v),
+            Err(e) => {
+                all_succeeded = false;
+                Some(json!({ "error": e.to_string() }))
+            }
+        }
+    } else {
+        None
+    };
+
+    if is_temp {
+        let _ = fs::remove_dir_all(&shared_export_dir);
+    }
+
+    Ok(json!({
+        "dry_run": opts.dry_run,
+        "project": project_label,
+        "platforms": opts.platforms,
+        "locales": selected_locales,
+        "validation": validation_json,
+        "google_play": gplay_json,
+        "app_store": asc_json,
+        "all_succeeded": all_succeeded,
+    }))
+}
+
+pub async fn sync_both_stores(
+    gplay: &GooglePlayClient,
+    asc: &AppStoreConnectClient,
+    project_path: &Path,
+    opts: &SyncBothStoresOptions,
+) -> Result<Value> {
+    let project = load_project(project_path)?;
+    sync_both_stores_for_project(
+        gplay,
+        asc,
+        &project,
+        project_path.parent(),
+        &project_path.display().to_string(),
+        opts,
+    )
+    .await
+}
+
+#[derive(Debug, Clone)]
+pub struct PullListingsResult {
+    pub listings: BTreeMap<String, LocalizedStoreListing>,
+    pub summary: Value,
+}
+
+/// Pulls existing localized store listings (titles, subtitles, descriptions, keywords, what's new)
+/// from Google Play Console and/or Apple App Store Connect into ShipApp's unified format.
+pub async fn pull_store_listings(
+    gplay: &GooglePlayClient,
+    asc: &AppStoreConnectClient,
+    package_name: Option<&str>,
+    app_id: Option<&str>,
+    app_info_id: Option<&str>,
+    version_id: Option<&str>,
+    platforms: &[String],
+) -> Result<PullListingsResult> {
+    let (want_play, want_asc) = platform_flags(platforms);
+    let mut listings: BTreeMap<String, LocalizedStoreListing> = BTreeMap::new();
+    let mut play_locales = Vec::new();
+    let mut apple_locales = Vec::new();
+    let mut errors = Vec::new();
+    let mut resolved_vid: Option<String> = None;
+
+    if want_play {
+        match gplay.list_listings(package_name, None, None).await {
+            Ok(resp) => {
+                if let Some(arr) = resp.get("listings").and_then(Value::as_array) {
+                    for item in arr {
+                        let Some(lang) = item.get("language").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let entry = listings.entry(lang.to_string()).or_default();
+                        if let Some(v) = item.get("title").and_then(Value::as_str) {
+                            entry.play_title = v.to_string();
+                        }
+                        if let Some(v) = item.get("shortDescription").and_then(Value::as_str) {
+                            entry.play_short_description = v.to_string();
+                        }
+                        if let Some(v) = item.get("fullDescription").and_then(Value::as_str) {
+                            entry.play_full_description = v.to_string();
+                        }
+                        play_locales.push(lang.to_string());
+                    }
+                }
+            }
+            Err(e) => errors.push(format!("Google Play: {e}")),
+        }
+    }
+
+    if want_asc {
+        match asc.list_app_info_localizations(app_id, app_info_id).await {
+            Ok(resp) => {
+                if let Some(arr) = resp.get("data").and_then(Value::as_array) {
+                    for item in arr {
+                        let Some(attrs) = item.get("attributes") else {
+                            continue;
+                        };
+                        let Some(loc) = attrs.get("locale").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let entry = listings.entry(loc.to_string()).or_default();
+                        if let Some(v) = attrs.get("name").and_then(Value::as_str) {
+                            entry.app_store_name = v.to_string();
+                        }
+                        if let Some(v) = attrs.get("subtitle").and_then(Value::as_str) {
+                            entry.app_store_subtitle = v.to_string();
+                        }
+                        if !apple_locales.contains(&loc.to_string()) {
+                            apple_locales.push(loc.to_string());
+                        }
+                    }
+                }
+            }
+            Err(e) => errors.push(format!("App Store appInfo: {e}")),
+        }
+
+        match resolve_editable_version_id(asc, app_id, version_id).await {
+            Ok(vid) => {
+                resolved_vid = Some(vid.clone());
+                match asc.list_version_localizations(&vid).await {
+                    Ok(resp) => {
+                        if let Some(arr) = resp.get("data").and_then(Value::as_array) {
+                            for item in arr {
+                                let Some(attrs) = item.get("attributes") else {
+                                    continue;
+                                };
+                                let Some(loc) = attrs.get("locale").and_then(Value::as_str) else {
+                                    continue;
+                                };
+                                let entry = listings.entry(loc.to_string()).or_default();
+                                if let Some(v) = attrs.get("description").and_then(Value::as_str) {
+                                    entry.app_store_description = v.to_string();
+                                }
+                                if let Some(v) = attrs.get("keywords").and_then(Value::as_str) {
+                                    entry.app_store_keywords = v.to_string();
+                                }
+                                if let Some(v) =
+                                    attrs.get("promotionalText").and_then(Value::as_str)
+                                {
+                                    entry.app_store_promotional_text = v.to_string();
+                                }
+                                if let Some(v) = attrs.get("whatsNew").and_then(Value::as_str) {
+                                    entry.app_store_whats_new = v.to_string();
+                                }
+                                if !apple_locales.contains(&loc.to_string()) {
+                                    apple_locales.push(loc.to_string());
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => errors.push(format!("App Store versionLocalizations: {e}")),
+                }
+            }
+            Err(e) => errors.push(format!("App Store version: {e}")),
+        }
+    }
+
+    Ok(PullListingsResult {
+        summary: json!({
+            "google_play_locales": play_locales,
+            "app_store_locales": apple_locales,
+            "resolved_version_id": resolved_vid,
+            "total_merged_locales": listings.len(),
+            "errors": errors,
+        }),
+        listings,
+    })
 }
 
 #[derive(Debug, Clone)]

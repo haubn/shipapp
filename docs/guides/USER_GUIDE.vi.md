@@ -315,16 +315,15 @@ Các thư mục Fastlane được tạo tự động khi dùng `--layout both` (
 
 ## 11. Tab cấu hình MCP (`Cmd/Ctrl+6`), Vault mã hóa & tự động xuất bản
 
-ShipApp cung cấp tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) cùng máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **48 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
+ShipApp cung cấp tab **`MCP`** riêng ngay trong Studio (**`Cmd/Ctrl+6`**) cùng máy chủ stdio **Model Context Protocol (MCP)** headless viết thuần bằng Rust (`shipapp-mcp` hoặc `shipapp mcp`) gồm **49 công cụ**, **4 tài nguyên** và **4 prompt**, kết nối trực tiếp các trợ lý AI (Antigravity, Cursor, Claude Desktop, Claude Code, VS Code) với **Google Play Console** và **Apple App Store Connect**.
 
-### Cấu hình MCP an toàn ngay trong ShipApp Studio
+### Cấu hình & đồng bộ 2 Store an toàn ngay trong ShipApp Studio
 1. Mở tab **`MCP`** (**`Cmd/Ctrl+6`**).
-2. **Vault mã hóa (`AES-256-GCM`)**: nhập **Master Passphrase** đủ mạnh (kèm xác nhận) rồi nhấn **Lưu Vault mã hóa** để lưu vào `~/.config/shipapp/mcp_vault.enc` (`PBKDF2-HMAC-SHA256`, 210k vòng, ghi nguyên tử quyền `0600` và tự xóa file thường `mcp_config.json`). Nhấn **Khóa & xóa RAM** bất cứ lúc nào để xóa sạch mật khẩu và khóa trong bộ nhớ.
-3. **Khóa Store**: cấu hình **Google Play Console** (package name + file `.json` hoặc `.shipapp.enc`, hoặc nhấn **Nạp vào Vault**) và **Apple App Store Connect** (Issuer ID được che, Key ID, App ID + file `.p8` hoặc `.shipapp.enc`, hoặc **Nạp vào Vault**). Private key nhúng bị **từ chối** khi lưu không mã hóa.
+2. **Mục `Đồng bộ & Cập nhật Store`**: biên tập tiêu đề, phụ đề, mô tả ngắn/đầy đủ, từ khóa ASO, văn bản quảng bá và What's New theo từng ngôn ngữ (có bộ đếm `X/30`, `X/80`, `X/100`, `X/170`, `X/4000`), sao chép nhanh **Play → Apple** / **Apple → Play**, nhấn **Kéo từ Store**, chọn nền tảng & loại nội dung (metadata, ảnh chụp màn hình, Feature Graphic, App Icon), nhấn **Lấy phiên bản** cho Apple (hoặc bỏ trống để tự tìm bản editable), sau đó chạy **Xem trước Dry-Run** trước khi **Đồng bộ Live lên Store**.
+3. **Mục `Khóa xác thực & Clients`**: quản lý **Vault mã hóa (`AES-256-GCM`)** (`~/.config/shipapp/mcp_vault.enc`, `PBKDF2-HMAC-SHA256` 210k vòng, ghi nguyên tử quyền `0600`), cấu hình khóa Google Play & Apple (hoặc **Nạp vào Vault**), nhấn **Khóa & xóa RAM** bất cứ lúc nào, xem chẩn đoán đã ẩn secret và copy cấu hình không chứa secret cho `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code` hoặc `VS Code`.
 4. **Mã hóa file độc lập (`.shipapp.enc`)**: chọn bất kỳ file `.json` hoặc `.p8` nào ở cột trái để mã hóa `AES-256-GCM` hoặc giải mã về file `0600`. `shipapp-mcp` tự giải mã `.shipapp.enc` trực tiếp trong RAM khi có `SHIPAPP_VAULT_PASSPHRASE`.
-5. **Kiểm tra & Copy cấu hình Client**: nhấn **Kiểm tra Auth** để xem chẩn đoán khóa RSA/P-256 (không lộ secret), chọn `Antigravity`, `Cursor`, `Claude Desktop`, `Claude Code` hoặc `VS Code`, bật chế độ **Dùng Vault** hoặc **Đường dẫn file** rồi nhấn **Copy cấu hình Client** (tuyệt đối không nhúng secret).
 
-### Kiểm tra nhanh & mã hóa qua CLI
+### Kiểm tra nhanh, mã hóa & đồng bộ qua CLI
 ```bash
 # Safely validate Google Play, App Store Connect, and Vault status (zero secrets printed)
 shipapp mcp check-auth
@@ -333,6 +332,10 @@ shipapp mcp check-auth
 # Encrypt / decrypt standalone credential files (reads SHIPAPP_VAULT_PASSPHRASE)
 shipapp mcp encrypt-file ./play-service-account.json
 shipapp mcp decrypt-file ./play-service-account.json.shipapp.enc --out ./play-sa.json
+
+# Dry-run sync of metadata + images to BOTH Apple App Store & Google Play (auto-resolves Apple version_id)
+shipapp mcp sync-stores ./my-app.shipapp.json --platform both
+# Add --live (and optionally --commit-play) for live uploads
 
 # Print a secret-free client config snippet
 shipapp mcp client-config --client antigravity --vault-mode
@@ -353,4 +356,4 @@ shipapp-mcp
 ### Tài liệu liên quan
 - **[README](../i18n/README.vi.md)** — Tổng quan dự án, bảng thông số cửa hàng năm 2026 và huy hiệu CI/CD.
 - **[Tài liệu tích hợp AI](../AI.md)** — Cả 5 nhà cung cấp AI, biến môi trường, `ai_config.json` (`0600`) và các cờ CLI.
-- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 48 công cụ.
+- **[Tài liệu máy chủ MCP](../MCP.md)** — Thiết lập thông tin xác thực, cấu hình IDE/agent và tài liệu đầy đủ 49 công cụ.

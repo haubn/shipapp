@@ -16,7 +16,9 @@ Run `shipapp-mcp --check-auth` (or `shipapp mcp check-auth`, or call `store_auth
 
 ### ShipApp Studio MCP Tab (`Cmd/Ctrl+6`) & Encrypted Credential Vault (`AES-256-GCM`)
 
-ShipApp Studio includes a dedicated **`MCP`** tab (**`Cmd/Ctrl+6`**) to manage store credentials safely without editing JSON files manually:
+ShipApp Studio includes a dedicated **`MCP`** tab (**`Cmd/Ctrl+6`**) with two sub-tabs:
+- **`Sync & Update Stores`**: edit localized Google Play & Apple App Store listings (title/name, subtitle, short/full descriptions, keywords, promotional text, What's New) with live character counters, `Play → Apple` / `Apple → Play` mirroring, `Pull from Store(s)`, Apple version picker, dry-run preview, and one-click dual-store sync.
+- **`Credentials & Clients`**: manage store keys safely inside an AES-256-GCM encrypted vault without editing JSON files manually.
 
 - **Encrypted Vault (`~/.config/shipapp/mcp_vault.enc`)**: encrypts embedded Google Play Service Account JSON and Apple `.p8` PEM keys with **`AES-256-GCM`** + **`PBKDF2-HMAC-SHA256`** (`210,000` rounds, random 16-byte salt & 12-byte nonce, AAD-bound header, atomic `0600` writes). Saving an encrypted vault automatically removes any leftover plaintext `mcp_config.json`.
 - **Plain Paths Mode (`~/.config/shipapp/mcp_config.json`)**: stores only file paths and non-secret IDs (`0600`). Embedded private keys are **refused** in unencrypted config files.
@@ -36,6 +38,10 @@ shipapp mcp client-config --client antigravity --vault-mode
 
 # Verify vault & store key validity (zero secrets printed)
 shipapp mcp check-auth
+
+# Dry-run sync of metadata + images to BOTH Apple App Store & Google Play (auto-resolves Apple version_id)
+shipapp mcp sync-stores ./my-app.shipapp.json --platform both
+# Add --live (and optionally --commit-play) for live uploads
 ```
 
 - **Lock & Wipe RAM**: clicking **Lock & Wipe RAM** in the `MCP` tab volatile-zeroizes in-memory passphrases and embedded keys immediately.
@@ -137,7 +143,7 @@ claude mcp add shipapp-stores /path/to/shipapp-mcp \
 
 ---
 
-## 3. Available Tools (48)
+## 3. Available Tools (49)
 
 ### Diagnostics (1)
 
@@ -186,14 +192,15 @@ claude mcp add shipapp-stores /path/to/shipapp-mcp \
 | `appstore_reply_customer_review` | Publish or replace a developer response to a review. |
 | `appstore_submit_for_review` | Create a review submission and attach a version (draft unless `confirm_submit=true`). |
 
-### ShipApp Studio Sync Bridge (4)
+### ShipApp Studio Sync Bridge (5)
 
 | Tool | Description |
 | :--- | :--- |
 | `shipapp_validate_project` | Validate a local `.shipapp.json` project against 2026 App Store & Google Play rules (including localized SEO `store_listings` character limits). |
 | `shipapp_export_assets` | Headlessly render & export assets + Fastlane metadata text files without polluting stdout. |
 | `shipapp_sync_google_play_assets` | Export (or reuse `export_dir`) and upload localized SEO listings (`include_metadata=true`), screenshots, Feature Graphic & icon to Google Play in one edit (`dry_run=true`, `commit=false` by default). |
-| `shipapp_sync_app_store_assets` | Export (or reuse `export_dir`) and upload localized SEO metadata (`appInfo` name/subtitle + version keywords/promo/description/whatsNew) and iOS/iPadOS screenshots to App Store Connect (`dry_run=true` by default). |
+| `shipapp_sync_app_store_assets` | Export (or reuse `export_dir`) and upload localized SEO metadata (`appInfo` name/subtitle + version keywords/promo/description/whatsNew) and iOS/iPadOS screenshots to App Store Connect (auto-resolves editable `version_id` if omitted; `dry_run=true` by default). |
+| `shipapp_sync_both_stores` | Export Fastlane assets once and sync metadata (titles, subtitles, descriptions, keywords, promotional text, What's New) + images (screenshots, Play Feature Graphic & icon) to **both** Apple App Store Connect and Google Play Console in one call (auto-resolves editable `version_id` if omitted; `dry_run=true`, `commit_google_play=false` by default). |
 
 ### AI Assistant (12)
 
@@ -234,7 +241,7 @@ Powered by `shipapp-ai` (OpenAI, Google Gemini, Anthropic Claude, Ollama local, 
 
 ## 5. Safety Defaults
 
-- Write tools that publish live (**Google Play** `update_listing`, `upload_image`, `update_track`, `upload_bundle`, `sync_google_play_assets`, `ai_autopublish_to_stores`) default to **`commit=false`** / **`commit_google_play=false`**.
+- Write tools that publish live (**Google Play** `update_listing`, `upload_image`, `update_track`, `upload_bundle`, `sync_google_play_assets`, `shipapp_sync_both_stores`, `ai_autopublish_to_stores`) default to **`commit=false`** / **`commit_google_play=false`**.
 - **ShipApp sync & AI mutation tools** default to **`dry_run=true`** (`shipapp_sync_*`, `ai_translate_project`, `ai_generate_localized_store_pack`, `ai_autopublish_to_stores`), **`apply=false`** (`ai_suggest_design`), **`apply_to_project=false`** (`ai_generate_aso_copy`), and **`attach_to_project=false`** (`ai_generate_image`).
 - **`ai_draft_review_replies`** never posts replies automatically and enforces Google Play's 350-character cap.
 - **`appstore_submit_for_review`** creates a draft submission unless **`confirm_submit=true`**.

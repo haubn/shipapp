@@ -117,6 +117,47 @@ enum McpCommands {
         #[arg(long, default_value_t = false)]
         vault_mode: bool,
     },
+    /// Export once and sync listings + images to BOTH Apple App Store Connect and Google Play Console (dry-run by default)
+    SyncStores {
+        /// Path to the .shipapp.json project file
+        project: PathBuf,
+        /// Target platform: both | google_play | app_store
+        #[arg(long, default_value = "both")]
+        platform: String,
+        /// Optional comma-separated locale codes (defaults to all project locales)
+        #[arg(long)]
+        locales: Option<String>,
+        /// Optional Android package name override
+        #[arg(long)]
+        package_name: Option<String>,
+        /// Optional Apple App ID override
+        #[arg(long)]
+        app_id: Option<String>,
+        /// Optional Apple App Store version ID (auto-resolves editable version if omitted)
+        #[arg(long)]
+        version_id: Option<String>,
+        /// Skip syncing metadata (titles, descriptions, keywords, what's new)
+        #[arg(long, default_value_t = false)]
+        no_metadata: bool,
+        /// Skip uploading screenshots
+        #[arg(long, default_value_t = false)]
+        no_screenshots: bool,
+        /// Skip uploading Google Play Feature Graphic
+        #[arg(long, default_value_t = false)]
+        no_feature_graphic: bool,
+        /// Skip uploading Google Play App Icon
+        #[arg(long, default_value_t = false)]
+        no_icon: bool,
+        /// Replace existing screenshots/images on the store
+        #[arg(long, default_value_t = false)]
+        replace_existing: bool,
+        /// Commit the Google Play edit (defaults to uncommitted edit for safety)
+        #[arg(long, default_value_t = false)]
+        commit_play: bool,
+        /// Execute live uploads (omit for safe dry-run preview)
+        #[arg(long, default_value_t = false)]
+        live: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -677,6 +718,56 @@ fn run_mcp_cli(action: McpCommands) -> Result<()> {
                     vault_mode,
                 )
             );
+            Ok(())
+        }
+        McpCommands::SyncStores {
+            project,
+            platform,
+            locales,
+            package_name,
+            app_id,
+            version_id,
+            no_metadata,
+            no_screenshots,
+            no_feature_graphic,
+            no_icon,
+            replace_existing,
+            commit_play,
+            live,
+        } => {
+            let cfg = shipapp_mcp::StoreConfig::from_env();
+            let proj = load_project(&project)?;
+            let parsed_locales = locales.map(|csv| {
+                csv.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+            });
+            let opts = shipapp_mcp::SyncBothStoresOptions {
+                platforms: vec![platform],
+                locales: parsed_locales,
+                package_name,
+                app_id,
+                app_info_id: None,
+                version_id,
+                targets: None,
+                include_metadata: !no_metadata,
+                include_screenshots: !no_screenshots,
+                include_feature_graphic: !no_feature_graphic,
+                include_icon: !no_icon,
+                replace_existing,
+                commit_google_play: commit_play,
+                dry_run: !live,
+                skip_validation: false,
+            };
+            let result = shipapp_mcp::sync_project_to_stores_blocking(
+                cfg,
+                proj,
+                project.parent().map(PathBuf::from),
+                project.display().to_string(),
+                &opts,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
             Ok(())
         }
     }
