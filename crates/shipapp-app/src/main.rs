@@ -161,7 +161,11 @@ enum ProjectCommands {
 #[derive(Subcommand)]
 enum McpCommands {
     /// Validate Google Play, App Store Connect, and encrypted vault status (no secrets printed)
-    CheckAuth,
+    CheckAuth {
+        /// Optional .shipapp.json project path to inspect its per-project encrypted vault
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
     /// Encrypt a credential file (e.g. Play service account JSON or Apple .p8) with AES-256-GCM
     EncryptFile {
         /// Source plaintext file path
@@ -735,10 +739,12 @@ fn resolve_cli_passphrase(
 
 fn run_mcp_cli(action: McpCommands) -> Result<()> {
     match action {
-        McpCommands::CheckAuth => {
+        McpCommands::CheckAuth { project } => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&shipapp_mcp::check_auth_json())?
+                serde_json::to_string_pretty(&shipapp_mcp::check_auth_for_project_json(
+                    project.as_deref()
+                ))?
             );
             Ok(())
         }
@@ -818,7 +824,7 @@ fn run_mcp_cli(action: McpCommands) -> Result<()> {
             commit_play,
             live,
         } => {
-            let cfg = shipapp_mcp::StoreConfig::from_env();
+            let cfg = shipapp_mcp::StoreConfig::from_env_for_project(&project);
             let proj = load_project(&project)?;
             let parsed_locales = locales.map(|csv| {
                 csv.split(',')

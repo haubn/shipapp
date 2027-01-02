@@ -3,6 +3,7 @@ pub mod auth;
 pub mod bridge;
 pub mod config;
 pub mod google_play;
+pub mod pipeline;
 pub mod protocol;
 pub mod server;
 pub mod vault;
@@ -15,11 +16,23 @@ pub use app_store::AppStoreConnectClient;
 pub use bridge::{AppStoreVersionSummary, PullListingsResult, SyncBothStoresOptions};
 pub use config::{
     AppStoreConnectConfig, GooglePlayConfig, LoadedMcpProfile, McpClientKind, McpProfileConfig,
-    StoreConfig, VaultStatusKind, delete_saved_mcp_configs, detect_mcp_binary_command,
-    generate_client_config_snippet, load_mcp_profile, mcp_config_dir, mcp_plain_config_path,
-    mcp_vault_path, save_mcp_profile_encrypted, save_mcp_profile_plain_paths,
+    StoreConfig, VaultStatusKind, delete_project_mcp_configs, delete_project_mcp_configs_in_dir,
+    delete_saved_mcp_configs, detect_mcp_binary_command, generate_client_config_snippet,
+    has_project_encrypted_vault, has_project_mcp_vault, load_mcp_profile,
+    load_project_mcp_profile, load_project_mcp_profile_in_dir, mcp_config_dir,
+    mcp_plain_config_path, mcp_project_plain_config_path, mcp_project_plain_config_path_in_dir,
+    mcp_project_vault_path, mcp_project_vault_path_in_dir, mcp_project_vaults_dir, mcp_vault_path,
+    merge_project_over_global_store_config, project_vault_key_for_path,
+    save_mcp_profile_encrypted, save_mcp_profile_plain_paths, save_project_mcp_profile_encrypted,
+    save_project_mcp_profile_encrypted_in_dir, save_project_mcp_profile_plain_paths,
+    save_project_mcp_profile_plain_paths_in_dir,
 };
 pub use google_play::GooglePlayClient;
+pub use pipeline::{
+    McpLogLevel, McpProcessLogEntry, McpProcessSnapshot, McpProcessStep, McpProcessTracker,
+    McpRunState, McpStepStatus, StepProgressHandle, format_plain_log, run_mcp_publish_pipeline,
+    run_mcp_publish_pipeline_blocking,
+};
 pub use server::{McpServer, serve_stdio};
 pub use vault::{
     ENCRYPTED_FILE_EXT, PassphraseStrength, ShipAppEncryptedEnvelope, decrypt_file, encrypt_file,
@@ -29,6 +42,14 @@ pub use vault::{
 /// Checks configured store credentials from local vault and environment variables, returning safe JSON diagnostics.
 pub fn check_auth_json() -> serde_json::Value {
     StoreConfig::from_env().auth_status_json()
+}
+
+/// Checks store credentials merged with an optional project's dedicated encrypted vault.
+pub fn check_auth_for_project_json(project_path: Option<&std::path::Path>) -> serde_json::Value {
+    match project_path {
+        Some(p) => StoreConfig::from_env_for_project(p).auth_status_json(),
+        None => check_auth_json(),
+    }
 }
 
 /// Runs the ShipApp MCP stdio server on a dedicated multi-threaded Tokio runtime.

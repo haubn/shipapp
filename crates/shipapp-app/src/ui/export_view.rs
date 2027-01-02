@@ -22,7 +22,7 @@ use crate::ui::helpers::{
     error_banner, field_label, icon_btn, pill_chip, section_card, section_header, seg_item,
     stat_pill, ui_icon,
 };
-use crate::ui::{ShipAppView, ValidationFilter};
+use crate::ui::{ExportSubTab, ShipAppView, ValidationFilter};
 
 pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl IntoElement {
     let t = cx.theme();
@@ -164,8 +164,49 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
+                        .when(
+                            view.mcp_sync_busy && view.export_sub_tab == ExportSubTab::ExportAndValidate,
+                            |d| {
+                                d.child(
+                                    pill_chip(
+                                        "btn-mcp-live-pill",
+                                        format!(
+                                            "{} ({:.0}%)",
+                                            lang.pick("MCP đang chạy", "MCP Running"),
+                                            view.mcp_process.overall_pct
+                                        ),
+                                        true,
+                                        dark,
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.export_sub_tab = ExportSubTab::PublishMcp;
+                                        this.refresh_mcp_auth_status(cx);
+                                        cx.notify();
+                                    })),
+                                )
+                            },
+                        )
+                        .when(view.export_sub_tab == ExportSubTab::ExportAndValidate, |d| {
+                            d.child(
+                                action_chip(
+                                    "btn-goto-publish-mcp",
+                                    "icons/plug.svg",
+                                    lang.pick("Publish bằng MCP →", "Publish via MCP →"),
+                                    false,
+                                    cx,
+                                )
+                                .py_2()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.export_sub_tab = ExportSubTab::PublishMcp;
+                                    this.refresh_mcp_auth_status(cx);
+                                    cx.notify();
+                                })),
+                            )
+                        })
                         .child(
                             action_chip(
                                 "btn-reveal-out",
@@ -193,7 +234,7 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                     lang.pick("Xuất trọn bộ ảnh ngay", "Export Full Asset Pack")
                                         .to_string()
                                 },
-                                true,
+                                view.export_sub_tab == ExportSubTab::ExportAndValidate,
                                 cx,
                             )
                             .py_2()
@@ -202,6 +243,70 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                                 this.run_export(window, cx);
                             })),
                         ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .p(px(2.0))
+                .rounded_lg()
+                .border_1()
+                .border_color(t.border)
+                .bg(t.secondary.opacity(if dark { 0.35 } else { 0.55 }))
+                .self_start()
+                .child(
+                    seg_item(
+                        "exp-subtab-export",
+                        Some("icons/package.svg"),
+                        lang.pick("Xuất ảnh & Kiểm tra", "Export & Validate"),
+                        view.export_sub_tab == ExportSubTab::ExportAndValidate,
+                        dark,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_sub_tab = ExportSubTab::ExportAndValidate;
+                        this.refresh_validation(cx);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    seg_item(
+                        "exp-subtab-publish",
+                        Some("icons/plug.svg"),
+                        lang.pick("Publish bằng MCP", "Publish via MCP"),
+                        view.export_sub_tab == ExportSubTab::PublishMcp,
+                        dark,
+                        cx,
+                    )
+                    .when(
+                        view.mcp_sync_busy
+                            || view.is_active_vault_locked()
+                            || view.mcp_process.state != shipapp_mcp::McpRunState::Idle,
+                        |d| {
+                            let dot_color = if view.mcp_sync_busy {
+                                rgb(0x60a5fa)
+                            } else if view.mcp_process.state == shipapp_mcp::McpRunState::Succeeded
+                            {
+                                rgb(0x10b981)
+                            } else if matches!(
+                                view.mcp_process.state,
+                                shipapp_mcp::McpRunState::Failed
+                                    | shipapp_mcp::McpRunState::PartialError
+                            ) {
+                                rgb(0xef4444)
+                            } else {
+                                rgb(0xf59e0b)
+                            };
+                            d.child(div().size(px(6.0)).rounded_full().bg(dot_color))
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_sub_tab = ExportSubTab::PublishMcp;
+                        this.refresh_mcp_auth_status(cx);
+                        cx.notify();
+                    })),
                 ),
         )
         .when(view.is_exporting, |d| {
@@ -527,6 +632,24 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
     });
 
     let is_png = matches!(view.project.export.image_format, OutputFormat::Png);
+
+    if view.export_sub_tab == ExportSubTab::PublishMcp {
+        return div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(hero_banner)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(crate::ui::publish_view::render_publish_mcp_view(view, cx)),
+            )
+            .into_any_element();
+    }
 
     div()
         .size_full()
@@ -1136,4 +1259,5 @@ pub fn render_export_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> 
                         ),
                 ),
         )
+        .into_any_element()
 }

@@ -400,6 +400,47 @@ pub async fn sync_google_play_project_data(
     commit: bool,
     dry_run: bool,
 ) -> Result<Value> {
+    sync_google_play_project_data_with_progress(
+        gplay,
+        project,
+        assets_base_dir,
+        project_label,
+        package_name,
+        export_dir,
+        locales_filter,
+        include_metadata,
+        include_screenshots,
+        include_feature_graphic,
+        include_icon,
+        ai_generated_state,
+        replace_existing,
+        commit,
+        dry_run,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_google_play_project_data_with_progress(
+    gplay: &GooglePlayClient,
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
+    project_label: &str,
+    package_name: Option<&str>,
+    export_dir: Option<&Path>,
+    locales_filter: Option<Vec<String>>,
+    include_metadata: bool,
+    include_screenshots: bool,
+    include_feature_graphic: bool,
+    include_icon: bool,
+    ai_generated_state: Option<&str>,
+    replace_existing: bool,
+    commit: bool,
+    dry_run: bool,
+    progress: Option<&crate::pipeline::StepProgressHandle>,
+) -> Result<Value> {
+    use crate::pipeline::McpLogLevel;
     let needs_files = include_screenshots || include_feature_graphic || include_icon;
     let (resolved_dir, is_temp) = if needs_files {
         ensure_fastlane_export_for_project(project, assets_base_dir, export_dir, "gplay")?
@@ -471,6 +512,7 @@ pub async fn sync_google_play_project_data(
         }
     }
 
+    let total_files: usize = plan.iter().map(|(_, _, f)| f.len()).sum();
     let plan_json: Vec<Value> = plan
         .iter()
         .map(|(loc, itype, files)| {
@@ -499,6 +541,16 @@ pub async fn sync_google_play_project_data(
         .collect();
 
     if dry_run {
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Info,
+                Some("shipapp_sync_google_play_assets"),
+                format!(
+                    "Dry-run plan for {pkg}: {} metadata locale(s), {total_files} image file(s)",
+                    metadata_plan.len()
+                ),
+            );
+        }
         if is_temp {
             let _ = fs::remove_dir_all(&resolved_dir);
         }
@@ -508,21 +560,47 @@ pub async fn sync_google_play_project_data(
             "project_path": project_label,
             "planned_metadata": metadata_plan_json,
             "planned_uploads": plan_json,
-            "total_files": plan.iter().map(|(_, _, f)| f.len()).sum::<usize>(),
+            "total_files": total_files,
         }));
     }
 
+    if let Some(p) = progress {
+        p.check_cancelled()?;
+        p.log(
+            McpLogLevel::Rpc,
+            Some("gplay_create_edit"),
+            format!("Creating Google Play edit for {pkg}…"),
+        );
+    }
     let created = gplay.create_edit(Some(&pkg)).await?;
     let edit_id = created
         .get("id")
         .and_then(Value::as_str)
         .context("Google Play edits.insert response missing id")?
         .to_string();
+    if let Some(p) = progress {
+        p.log(
+            McpLogLevel::Success,
+            Some("gplay_create_edit"),
+            format!("Opened edit_id={edit_id}"),
+        );
+    }
+
+    let total_ops = metadata_plan.len() + total_files + 1 + usize::from(commit);
+    let mut done_ops = 0usize;
 
     let mut metadata_updated: Vec<Value> = Vec::new();
     let mut uploaded_results: Vec<Value> = Vec::new();
     let sync_res: Result<()> = async {
         for (play_loc, listing) in &metadata_plan {
+            if let Some(p) = progress {
+                p.check_cancelled()?;
+                p.progress(
+                    done_ops,
+                    total_ops,
+                    format!("Updating Play listing [{play_loc}]…"),
+                );
+            }
             let _ = gplay
                 .update_listing(
                     Some(&pkg),
@@ -535,6 +613,15 @@ pub async fn sync_google_play_project_data(
                     false,
                 )
                 .await?;
+            done_ops += 1;
+            if let Some(p) = progress {
+                p.log(
+                    McpLogLevel::Rpc,
+                    Some("gplay_update_listing"),
+                    format!("Updated listing [{play_loc}]"),
+                );
+                p.progress(done_ops, total_ops, format!("Listing [{play_loc}] updated"));
+            }
             metadata_updated.push(json!({
                 "play_locale": play_loc,
                 "title_chars": listing.play_title.chars().count(),
@@ -544,12 +631,32 @@ pub async fn sync_google_play_project_data(
         }
         for (play_loc, image_type, files) in &plan {
             if replace_existing {
+                if let Some(p) = progress {
+                    p.check_cancelled()?;
+                    p.log(
+                        McpLogLevel::Rpc,
+                        Some("gplay_delete_all_images"),
+                        format!("Clearing existing {image_type} for [{play_loc}]"),
+                    );
+                }
                 let _ = gplay
                     .delete_all_images(Some(&pkg), &edit_id, play_loc, image_type)
                     .await?;
             }
             let mut uploaded_files = Vec::new();
-            for file in files {
+            for (idx, file) in files.iter().enumerate() {
+                if let Some(p) = progress {
+                    p.check_cancelled()?;
+                    p.progress(
+                        done_ops,
+                        total_ops,
+                        format!(
+                            "Uploading {image_type} [{play_loc}] {}/{}…",
+                            idx + 1,
+                            files.len()
+                        ),
+                    );
+                }
                 let r = gplay
                     .upload_image(
                         Some(&pkg),
@@ -562,6 +669,23 @@ pub async fn sync_google_play_project_data(
                         false,
                     )
                     .await?;
+                done_ops += 1;
+                if let Some(p) = progress {
+                    p.log(
+                        McpLogLevel::Rpc,
+                        Some("gplay_upload_image"),
+                        format!(
+                            "Uploaded {image_type} [{play_loc}] {}/{}",
+                            idx + 1,
+                            files.len()
+                        ),
+                    );
+                    p.progress(
+                        done_ops,
+                        total_ops,
+                        format!("Uploaded {image_type} [{play_loc}] {}/{}", idx + 1, files.len()),
+                    );
+                }
                 uploaded_files.push(r);
             }
             uploaded_results.push(json!({
@@ -578,14 +702,52 @@ pub async fn sync_google_play_project_data(
         let _ = fs::remove_dir_all(&resolved_dir);
     }
     if let Err(err) = sync_res {
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Warn,
+                Some("gplay_delete_edit"),
+                format!("Rolling back edit_id={edit_id} due to: {err}"),
+            );
+        }
         let _ = gplay.delete_edit(Some(&pkg), &edit_id).await;
         return Err(err);
     }
 
+    if let Some(p) = progress {
+        p.check_cancelled()?;
+        p.progress(done_ops, total_ops, format!("Validating Play edit {edit_id}…"));
+    }
     let validated = gplay.validate_edit(Some(&pkg), &edit_id).await?;
+    done_ops += 1;
+    if let Some(p) = progress {
+        p.log(
+            McpLogLevel::Rpc,
+            Some("gplay_validate_edit"),
+            format!("Validated edit_id={edit_id}"),
+        );
+    }
     let commit_result = if commit {
-        Some(gplay.commit_edit(Some(&pkg), &edit_id, None).await?)
+        if let Some(p) = progress {
+            p.check_cancelled()?;
+            p.progress(done_ops, total_ops, format!("Committing Play edit {edit_id}…"));
+        }
+        let res = gplay.commit_edit(Some(&pkg), &edit_id, None).await?;
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Success,
+                Some("gplay_commit_edit"),
+                format!("Committed edit_id={edit_id}"),
+            );
+        }
+        Some(res)
     } else {
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Info,
+                Some("gplay_validate_edit"),
+                format!("Edit {edit_id} left uncommitted (safe default)"),
+            );
+        }
         None
     };
 
@@ -676,6 +838,45 @@ pub async fn sync_app_store_project_data(
     replace_existing: bool,
     dry_run: bool,
 ) -> Result<Value> {
+    sync_app_store_project_data_with_progress(
+        asc,
+        project,
+        assets_base_dir,
+        project_label,
+        app_id,
+        app_info_id,
+        version_id,
+        export_dir,
+        locales_filter,
+        targets_filter,
+        include_metadata,
+        include_screenshots,
+        replace_existing,
+        dry_run,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_app_store_project_data_with_progress(
+    asc: &AppStoreConnectClient,
+    project: &ShipProject,
+    assets_base_dir: Option<&Path>,
+    project_label: &str,
+    app_id: Option<&str>,
+    app_info_id: Option<&str>,
+    version_id: Option<&str>,
+    export_dir: Option<&Path>,
+    locales_filter: Option<Vec<String>>,
+    targets_filter: Option<Vec<String>>,
+    include_metadata: bool,
+    include_screenshots: bool,
+    replace_existing: bool,
+    dry_run: bool,
+    progress: Option<&crate::pipeline::StepProgressHandle>,
+) -> Result<Value> {
+    use crate::pipeline::McpLogLevel;
     let (resolved_dir, is_temp) = if include_screenshots {
         ensure_fastlane_export_for_project(project, assets_base_dir, export_dir, "asc")?
     } else {
@@ -745,6 +946,7 @@ pub async fn sync_app_store_project_data(
         }
     }
 
+    let total_files: usize = plan.values().map(Vec::len).sum();
     let plan_json: Vec<Value> = plan
         .iter()
         .map(|((loc, dtype), files)| {
@@ -790,6 +992,17 @@ pub async fn sync_app_store_project_data(
         });
 
     if dry_run {
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Info,
+                Some("shipapp_sync_app_store_assets"),
+                format!(
+                    "Dry-run plan for app_id={}: {} metadata locale(s), {total_files} screenshot(s)",
+                    app_id.unwrap_or("default"),
+                    metadata_plan.len()
+                ),
+            );
+        }
         if is_temp {
             let _ = fs::remove_dir_all(&resolved_dir);
         }
@@ -802,10 +1015,18 @@ pub async fn sync_app_store_project_data(
             "project_path": project_label,
             "planned_metadata": metadata_plan_json,
             "planned_uploads": plan_json,
-            "total_files": plan.values().map(|v| v.len()).sum::<usize>(),
+            "total_files": total_files,
         }));
     }
 
+    if let Some(p) = progress {
+        p.check_cancelled()?;
+        p.log(
+            McpLogLevel::Rpc,
+            Some("appstore_list_versions"),
+            "Resolving editable App Store Connect version ID…",
+        );
+    }
     let vid_res = resolve_editable_version_id(asc, app_id, effective_version_id).await;
     let vid = match vid_res {
         Ok(v) => v,
@@ -816,6 +1037,16 @@ pub async fn sync_app_store_project_data(
             return Err(e);
         }
     };
+    if let Some(p) = progress {
+        p.log(
+            McpLogLevel::Success,
+            Some("appstore_list_versions"),
+            format!("Resolved version_id={vid}"),
+        );
+    }
+
+    let total_ops = metadata_plan.len() + total_files + 1;
+    let mut done_ops = 0usize;
 
     let mut metadata_updated = Vec::new();
     let mut app_info_updated = Vec::new();
@@ -823,7 +1054,12 @@ pub async fn sync_app_store_project_data(
     let mut results = Vec::new();
     let sync_res: Result<()> = async {
         // Resolve/create version localization ID per apple_locale
+        if let Some(p) = progress {
+            p.check_cancelled()?;
+            p.progress(done_ops, total_ops, "Listing App Store version localizations…");
+        }
         let existing_locs = asc.list_version_localizations(&vid).await?;
+        done_ops += 1;
         let mut loc_ids: BTreeMap<String, String> = BTreeMap::new();
         if let Some(arr) = existing_locs.get("data").and_then(Value::as_array) {
             for item in arr {
@@ -837,6 +1073,13 @@ pub async fn sync_app_store_project_data(
                 }
             }
         }
+        if let Some(p) = progress {
+            p.log(
+                McpLogLevel::Rpc,
+                Some("appstore_list_version_localizations"),
+                format!("Found {} existing localization(s) on version {vid}", loc_ids.len()),
+            );
+        }
 
         let has_app_info_target =
             app_id.map(str::trim).is_some_and(|s| !s.is_empty())
@@ -844,6 +1087,14 @@ pub async fn sync_app_store_project_data(
                 || app_info_id.map(str::trim).is_some_and(|s| !s.is_empty());
 
         for (apple_loc, listing) in &metadata_plan {
+            if let Some(p) = progress {
+                p.check_cancelled()?;
+                p.progress(
+                    done_ops,
+                    total_ops,
+                    format!("Updating App Store metadata [{apple_loc}]…"),
+                );
+            }
             if listing.has_app_store_version() {
                 let existing_id = loc_ids.get(apple_loc).map(String::as_str);
                 let up = asc
@@ -866,6 +1117,13 @@ pub async fn sync_app_store_project_data(
                 {
                     loc_ids.insert(apple_loc.clone(), id.to_string());
                 }
+                if let Some(p) = progress {
+                    p.log(
+                        McpLogLevel::Rpc,
+                        Some("appstore_upsert_version_localization"),
+                        format!("Upserted version localization [{apple_loc}]"),
+                    );
+                }
                 metadata_updated.push(json!({
                     "apple_locale": apple_loc,
                     "keywords_chars": listing.app_store_keywords.chars().count(),
@@ -885,20 +1143,46 @@ pub async fn sync_app_store_project_data(
                             None,
                         )
                         .await?;
+                    if let Some(p) = progress {
+                        p.log(
+                            McpLogLevel::Rpc,
+                            Some("appstore_upsert_app_info_localization"),
+                            format!("Upserted appInfo localization [{apple_loc}]"),
+                        );
+                    }
                     app_info_updated.push(json!({
                         "apple_locale": apple_loc,
                         "name_chars": listing.app_store_name.chars().count(),
                         "subtitle_chars": listing.app_store_subtitle.chars().count(),
                     }));
                 } else {
-                    warnings.push(format!(
+                    let warn_msg = format!(
                         "Skipped appInfoLocalization (name/subtitle) for '{apple_loc}': provide app_id, app_info_id, or APPLE_ASC_APP_ID."
-                    ));
+                    );
+                    if let Some(p) = progress {
+                        p.log(
+                            McpLogLevel::Warn,
+                            Some("appstore_upsert_app_info_localization"),
+                            &warn_msg,
+                        );
+                    }
+                    warnings.push(warn_msg);
                 }
+            }
+            done_ops += 1;
+            if let Some(p) = progress {
+                p.progress(
+                    done_ops,
+                    total_ops,
+                    format!("App Store metadata [{apple_loc}] updated"),
+                );
             }
         }
 
         for ((apple_loc, display_type), files) in &plan {
+            if let Some(p) = progress {
+                p.check_cancelled()?;
+            }
             let loc_id = if let Some(id) = loc_ids.get(apple_loc) {
                 id.clone()
             } else {
@@ -926,16 +1210,66 @@ pub async fn sync_app_store_project_data(
             };
             let (set_id, existing_shot_ids) =
                 asc.ensure_screenshot_set(&loc_id, display_type).await?;
+            if let Some(p) = progress {
+                p.log(
+                    McpLogLevel::Rpc,
+                    Some("appstore_ensure_screenshot_set"),
+                    format!("Screenshot set {set_id} ({display_type}, [{apple_loc}])"),
+                );
+            }
             if replace_existing {
                 for sid in existing_shot_ids {
+                    if let Some(p) = progress {
+                        p.check_cancelled()?;
+                    }
                     let _ = asc.delete_screenshot(&sid).await?;
+                }
+                if let Some(p) = progress {
+                    p.log(
+                        McpLogLevel::Rpc,
+                        Some("appstore_delete_screenshot"),
+                        format!("Cleared existing {display_type} screenshots [{apple_loc}]"),
+                    );
                 }
             }
             let mut uploaded_ids = Vec::new();
-            for file in files {
+            for (idx, file) in files.iter().enumerate() {
+                if let Some(p) = progress {
+                    p.check_cancelled()?;
+                    p.progress(
+                        done_ops,
+                        total_ops,
+                        format!(
+                            "Uploading {display_type} [{apple_loc}] {}/{}…",
+                            idx + 1,
+                            files.len()
+                        ),
+                    );
+                }
                 let up = asc
                     .upload_screenshot_to_set(&set_id, display_type, file)
                     .await?;
+                done_ops += 1;
+                if let Some(p) = progress {
+                    p.log(
+                        McpLogLevel::Rpc,
+                        Some("appstore_upload_screenshot"),
+                        format!(
+                            "Uploaded {display_type} [{apple_loc}] {}/{}",
+                            idx + 1,
+                            files.len()
+                        ),
+                    );
+                    p.progress(
+                        done_ops,
+                        total_ops,
+                        format!(
+                            "Uploaded {display_type} [{apple_loc}] {}/{}",
+                            idx + 1,
+                            files.len()
+                        ),
+                    );
+                }
                 if let Some(sid) = up.get("screenshot_id").and_then(Value::as_str) {
                     uploaded_ids.push(sid.to_string());
                 }

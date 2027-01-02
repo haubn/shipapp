@@ -1812,6 +1812,495 @@ fn mcp_project_versions_and_apple_version_id_fallback() {
     });
 }
 
+#[test]
+fn per_project_encrypted_vaults_isolation_fallback_and_mcp_server_resolution() {
+    run_async(async {
+        use shipapp_mcp::{
+            McpProfileConfig, VaultStatusKind, delete_project_mcp_configs_in_dir,
+            load_project_mcp_profile_in_dir, mcp_project_vault_path_in_dir,
+            merge_project_over_global_store_config, project_vault_key_for_path,
+            save_project_mcp_profile_encrypted_in_dir,
+        };
+
+        let cfg_dir = unique_temp_path("proj_vaults_cfg");
+        let work_dir = unique_temp_path("proj_vaults_apps");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        std::fs::create_dir_all(&work_dir).unwrap();
+
+        let proj_a = work_dir.join("app_alpha.shipapp.json");
+        let proj_b = work_dir.join("app_beta.shipapp.json");
+        let proj_c = work_dir.join("app_gamma.shipapp.json");
+        std::fs::write(&proj_a, "{}").unwrap();
+        std::fs::write(&proj_b, "{}").unwrap();
+        std::fs::write(&proj_c, "{}").unwrap();
+
+        let key_a = project_vault_key_for_path(&proj_a);
+        let key_b = project_vault_key_for_path(&proj_b);
+        assert_ne!(key_a, key_b);
+        assert_eq!(key_a, project_vault_key_for_path(&proj_a));
+
+        let rsa_pem = synthetic_google_rsa_pem();
+        let (_, p8_pem) = synthetic_apple_p8_without_pubkey();
+        let sa_a = serde_json::to_string(&GoogleServiceAccount {
+            client_email: "alpha-play@test.iam.gserviceaccount.com".to_string(),
+            private_key: rsa_pem.clone(),
+            token_uri: None,
+            project_id: Some("alpha-proj".to_string()),
+        })
+        .unwrap();
+
+        let pass_a = "AlphaVault!2027#";
+        let pass_b = "BetaVault!2027#";
+
+        let profile_a = McpProfileConfig {
+            project_label: Some("Alpha App (com.app.a)".to_string()),
+            project_path: Some(proj_a.display().to_string()),
+            google_play_default_package_name: Some("com.app.a".to_string()),
+            google_play_service_account_json: Some(sa_a),
+            apple_issuer_id: Some("11111111-1111-1111-1111-111111111111".to_string()),
+            apple_key_id: Some("ALPHAKEY01".to_string()),
+            apple_private_key_pem: Some(p8_pem.clone()),
+            apple_default_app_id: Some("1111".to_string()),
+            ..Default::default()
+        };
+        let profile_b = McpProfileConfig {
+            project_label: Some("Beta App (com.app.b)".to_string()),
+            project_path: Some(proj_b.display().to_string()),
+            google_play_default_package_name: Some("com.app.b".to_string()),
+            apple_default_app_id: Some("2222".to_string()),
+            ..Default::default()
+        };
+
+        let vp_a =
+            save_project_mcp_profile_encrypted_in_dir(&cfg_dir, &proj_a, &profile_a, pass_a)
+                .unwrap();
+        let vp_b =
+            save_project_mcp_profile_encrypted_in_dir(&cfg_dir, &proj_b, &profile_b, pass_b)
+                .unwrap();
+        assert_ne!(vp_a, vp_b);
+        assert!(vp_a.is_file());
+        assert!(vp_b.is_file());
+
+        let enc_raw = std::fs::read_to_string(&vp_a).unwrap();
+        assert!(!enc_raw.contains("BEGIN PRIVATE KEY"));
+        assert!(!enc_raw.contains("alpha-play@test.iam.gserviceaccount.com"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&vp_a).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        // Cross-passphrase isolation
+        let wrong_a = load_project_mcp_profile_in_dir(&cfg_dir, &proj_a, Some(pass_b));
+        assert_eq!(wrong_a.status, VaultStatusKind::InvalidPassphrase);
+        let ok_a = load_project_mcp_profile_in_dir(&cfg_dir, &proj_a, Some(pass_a));
+        assert_eq!(ok_a.status, VaultStatusKind::EncryptedUnlocked);
+        assert_eq!(ok_a.profile.apple_default_app_id.as_deref(), Some("1111"));
+
+        let wrong_b = load_project_mcp_profile_in_dir(&cfg_dir, &proj_b, Some(pass_a));
+        assert_eq!(wrong_b.status, VaultStatusKind::InvalidPassphrase);
+        let ok_b = load_project_mcp_profile_in_dir(&cfg_dir, &proj_b, Some(pass_b));
+        assert_eq!(ok_b.status, VaultStatusKind::EncryptedUnlocked);
+        assert_eq!(ok_b.profile.google_play_default_package_name.as_deref(), Some("com.app.b"));
+        assert!(ok_b.profile.google_play_service_account_json.is_none());
+
+        // Build global StoreConfig with global credentials
+        let global_sa = serde_json::to_string(&GoogleServiceAccount {
+            client_email: "global-play@test.iam.gserviceaccount.com".to_string(),
+            private_key: rsa_pem,
+            token_uri: None,
+            project_id: Some("global-proj".to_string()),
+        })
+        .unwrap();
+        let global_cfg = StoreConfig {
+            google_play: GooglePlayConfig {
+                service_account_json: Some(global_sa),
+                default_package_name: Some("com.global.app".to_string()),
+                ..Default::default()
+            },
+            app_store: AppStoreConnectConfig {
+                issuer_id: Some("99999999-9999-9999-9999-999999999999".to_string()),
+                key_id: Some("GLOBALKEY9".to_string()),
+                private_key_pem: Some(p8_pem),
+                default_app_id: Some("9999".to_string()),
+                ..Default::default()
+            },
+            vault_status: VaultStatusKind::EncryptedUnlocked,
+            credential_scope: "global_vault".to_string(),
+            ..Default::default()
+        };
+
+        // 1) Locked project vault must NOT fall back to global keys
+        let locked_a = load_project_mcp_profile_in_dir(&cfg_dir, &proj_a, None);
+        assert_eq!(locked_a.status, VaultStatusKind::EncryptedLocked);
+        let merged_locked =
+            merge_project_over_global_store_config(global_cfg.clone(), &locked_a, None);
+        let locked_json = merged_locked.auth_status_json();
+        assert_eq!(locked_json["vault"]["locked"], true);
+        assert_eq!(locked_json["vault"]["scope"], "project_vault");
+        assert_eq!(locked_json["google_play"]["key_valid"], false);
+        assert_eq!(locked_json["app_store_connect"]["key_valid"], false);
+
+        // 2) Auth-bundle isolation: overriding Play with service_account_path clears global inline JSON
+        let path_override_loaded = shipapp_mcp::LoadedMcpProfile {
+            profile: McpProfileConfig {
+                google_play_service_account_path: Some("/tmp/nonexistent-override.json".to_string()),
+                ..Default::default()
+            },
+            status: VaultStatusKind::PlainPathsOnly,
+            vault_path: None,
+            plain_path: Some(cfg_dir.join("proj_override.json")),
+            error: None,
+        };
+        let merged_override =
+            merge_project_over_global_store_config(global_cfg.clone(), &path_override_loaded, None);
+        assert!(merged_override.google_play.service_account_json.is_none());
+        assert_eq!(
+            merged_override
+                .google_play
+                .service_account_path
+                .as_deref()
+                .and_then(|p| p.to_str()),
+            Some("/tmp/nonexistent-override.json")
+        );
+        // Apple not overridden -> inherits global Apple key cleanly
+        assert_eq!(merged_override.app_store.key_id.as_deref(), Some("GLOBALKEY9"));
+
+        // 3) Project C (no vault) inherits Global Default cleanly
+        let none_c = load_project_mcp_profile_in_dir(&cfg_dir, &proj_c, None);
+        assert_eq!(none_c.status, VaultStatusKind::None);
+        let merged_c = merge_project_over_global_store_config(global_cfg, &none_c, None);
+        let c_json = merged_c.auth_status_json();
+        assert_eq!(c_json["vault"]["scope"], "global_vault");
+        assert_eq!(c_json["google_play"]["client_email"], "global-play@test.iam.gserviceaccount.com");
+        assert_eq!(c_json["app_store_connect"]["key_id"], "GLOBALKEY9");
+
+        // 4) McpServer store_auth_status accepts {} and { project_path } and exposes vault.scope
+        let server = McpServer::new(StoreConfig::default());
+        let (st_default, is_err) = call_tool_json(&server, 1, "store_auth_status", json!({})).await;
+        assert!(!is_err, "store_auth_status failed: {st_default}");
+        assert!(st_default["vault"]["scope"].is_string());
+
+        let (st_proj, is_err) = call_tool_json(
+            &server,
+            2,
+            "store_auth_status",
+            json!({ "project_path": proj_c.display().to_string() }),
+        )
+        .await;
+        assert!(!is_err, "store_auth_status(project_path) failed: {st_proj}");
+        assert!(st_proj["vault"]["scope"].is_string());
+
+        // Cleanup helper check
+        delete_project_mcp_configs_in_dir(&cfg_dir, &proj_b).unwrap();
+        assert!(!mcp_project_vault_path_in_dir(&cfg_dir, &proj_b).exists());
+
+        let _ = std::fs::remove_dir_all(&cfg_dir);
+        let _ = std::fs::remove_dir_all(&work_dir);
+    });
+}
+
+#[test]
+fn mcp_publish_pipeline_dry_run_live_and_cancellation_telemetry() {
+    run_async(async {
+        use shipapp_core::LocalizedStoreListing;
+        use shipapp_mcp::{
+            McpLogLevel, McpProcessTracker, McpRunState, McpStepStatus, SyncBothStoresOptions,
+            format_plain_log, run_mcp_publish_pipeline,
+        };
+        use std::sync::atomic::AtomicBool;
+
+        let mut proj = ShipProject::demo_project();
+        proj.bundle_id = "com.test.pipeline".to_string();
+        proj.slides.truncate(1);
+        proj.locales.truncate(1);
+        proj.active_locale = "en-US".to_string();
+        proj.enabled_targets = vec![DeviceTarget::IosPhone63, DeviceTarget::PlayPhonePortrait];
+        proj.export.include_app_store_icon = false;
+        proj.export.include_google_play_icon = false;
+        proj.export.include_ios_iconset = false;
+        proj.export.include_android_mipmap = false;
+        proj.export.create_zip = false;
+        proj.store_listings.insert(
+            "en-US".to_string(),
+            LocalizedStoreListing {
+                app_store_name: "PipelineApp".to_string(),
+                app_store_subtitle: "Fast MCP publish".to_string(),
+                app_store_keywords: "mcp,publish,store".to_string(),
+                app_store_promotional_text: "Try now".to_string(),
+                app_store_description: "Full App Store description.".to_string(),
+                app_store_whats_new: "Live journey logs.".to_string(),
+                play_title: "PipelineApp".to_string(),
+                play_short_description: "Fast Play publish.".to_string(),
+                play_full_description: "Full Google Play description.".to_string(),
+            },
+        );
+
+        let rsa_pem = synthetic_google_rsa_pem();
+        let (_, p8_pem) = synthetic_apple_p8_without_pubkey();
+        let gp_sa_json = serde_json::to_string(&GoogleServiceAccount {
+            client_email: "pipeline-play@test.iam.gserviceaccount.com".to_string(),
+            private_key: rsa_pem,
+            token_uri: None,
+            project_id: Some("pipeline-proj".to_string()),
+        })
+        .unwrap();
+
+        let (base_url, recorded) = spawn_mock_http(move |req| {
+            let path_only = req
+                .path_and_query
+                .split('?')
+                .next()
+                .unwrap_or(&req.path_and_query);
+            if path_only == "/oauth/token" {
+                return (
+                    200,
+                    json!({ "access_token": "tok-pipe", "expires_in": 3600 }).to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "POST" && path_only.ends_with("/edits") {
+                return (200, json!({ "id": "edit-pipe-1" }).to_string(), vec![]);
+            }
+            if req.method == "PUT" && path_only.contains("/edits/edit-pipe-1/listings/") {
+                return (200, json!({ "ok": true }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only.ends_with("/edits/edit-pipe-1:validate") {
+                return (200, json!({ "id": "edit-pipe-1" }).to_string(), vec![]);
+            }
+            if req.method == "POST" && path_only.ends_with("/edits/edit-pipe-1:commit") {
+                return (200, json!({ "id": "edit-pipe-1" }).to_string(), vec![]);
+            }
+            if req.method == "DELETE" && path_only.ends_with("/edits/edit-pipe-1") {
+                return (204, String::new(), vec![]);
+            }
+            if req.method == "GET" && path_only == "/v1/apps/2002/appStoreVersions" {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "ver-pipe-1",
+                            "attributes": {
+                                "versionString": "1.0.0",
+                                "platform": "IOS",
+                                "appStoreState": "PREPARE_FOR_SUBMISSION"
+                            }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "GET" && path_only.ends_with("/appStoreVersionLocalizations") {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "vloc-en",
+                            "attributes": { "locale": "en-US" }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PATCH" && path_only == "/v1/appStoreVersionLocalizations/vloc-en" {
+                return (
+                    200,
+                    json!({ "data": { "id": "vloc-en" } }).to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "GET" && path_only.ends_with("/appInfos") {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "info-pipe-1",
+                            "attributes": { "appStoreState": "PREPARE_FOR_SUBMISSION" }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "GET" && path_only.ends_with("/appInfoLocalizations") {
+                return (
+                    200,
+                    json!({
+                        "data": [{
+                            "id": "iloc-en",
+                            "attributes": { "locale": "en-US" }
+                        }]
+                    })
+                    .to_string(),
+                    vec![],
+                );
+            }
+            if req.method == "PATCH" && path_only == "/v1/appInfoLocalizations/iloc-en" {
+                return (
+                    200,
+                    json!({ "data": { "id": "iloc-en" } }).to_string(),
+                    vec![],
+                );
+            }
+            (404, json!({ "error": format!("unmocked {} {}", req.method, path_only) }).to_string(), vec![])
+        })
+        .await;
+
+        let cfg = StoreConfig {
+            google_play: GooglePlayConfig {
+                service_account_json: Some(gp_sa_json),
+                default_package_name: Some("com.test.pipeline".to_string()),
+                api_base_url: base_url.clone(),
+                token_url_override: Some(format!("{base_url}/oauth/token")),
+                ..Default::default()
+            },
+            app_store: AppStoreConnectConfig {
+                issuer_id: Some("22222222-2222-2222-2222-222222222222".to_string()),
+                key_id: Some("PIPEKEY123".to_string()),
+                private_key_pem: Some(p8_pem),
+                default_app_id: Some("2002".to_string()),
+                api_base_url: base_url,
+                ..Default::default()
+            },
+            credential_scope: "project_vault".to_string(),
+            ..Default::default()
+        };
+
+        // Run 1: Dry-Run
+        let dry_opts = SyncBothStoresOptions {
+            platforms: vec!["both".to_string()],
+            include_metadata: true,
+            include_screenshots: false,
+            include_feature_graphic: false,
+            include_icon: false,
+            commit_google_play: false,
+            dry_run: true,
+            ..Default::default()
+        };
+        let dry_tracker = Arc::new(std::sync::Mutex::new(McpProcessTracker::new_publish_run(
+            1,
+            true,
+            proj.app_name.clone(),
+            proj.app_version.clone(),
+            cfg.credential_scope.clone(),
+            true,
+            true,
+            false,
+        )));
+        let dry_cancel = Arc::new(AtomicBool::new(false));
+        let dry_res = run_mcp_publish_pipeline(
+            cfg.clone(),
+            proj.clone(),
+            None,
+            "pipeline_dry.shipapp.json".to_string(),
+            &dry_opts,
+            dry_tracker.clone(),
+            dry_cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(dry_res["all_succeeded"], true);
+        let dry_snap = dry_tracker.lock().unwrap().snapshot();
+        assert_eq!(dry_snap.state, McpRunState::Succeeded);
+        assert_eq!(dry_snap.steps.len(), 7);
+        assert_eq!(dry_snap.steps[0].status, McpStepStatus::Succeeded);
+        assert_eq!(dry_snap.steps[1].status, McpStepStatus::Succeeded);
+        assert!(dry_snap.logs.iter().any(|l| l.level == McpLogLevel::Rpc && l.mcp_tool.as_deref() == Some("initialize")));
+        assert!(dry_snap.logs.iter().any(|l| l.level == McpLogLevel::Rpc && l.mcp_tool.as_deref() == Some("store_auth_status")));
+        let plain_log = format_plain_log(&dry_snap);
+        assert!(!plain_log.contains("BEGIN PRIVATE KEY"));
+        assert!(!plain_log.contains("tok-pipe"));
+        assert_eq!(recorded.lock().await.len(), 0, "dry-run must make zero HTTP requests");
+
+        // Run 2: Live
+        let live_opts = SyncBothStoresOptions {
+            platforms: vec!["both".to_string()],
+            include_metadata: true,
+            include_screenshots: false,
+            include_feature_graphic: false,
+            include_icon: false,
+            commit_google_play: true,
+            dry_run: false,
+            skip_validation: true,
+            ..Default::default()
+        };
+        let live_tracker = Arc::new(std::sync::Mutex::new(McpProcessTracker::new_publish_run(
+            2,
+            false,
+            proj.app_name.clone(),
+            proj.app_version.clone(),
+            cfg.credential_scope.clone(),
+            true,
+            true,
+            false,
+        )));
+        let live_cancel = Arc::new(AtomicBool::new(false));
+        let live_res = run_mcp_publish_pipeline(
+            cfg.clone(),
+            proj.clone(),
+            None,
+            "pipeline_live.shipapp.json".to_string(),
+            &live_opts,
+            live_tracker.clone(),
+            live_cancel,
+        )
+        .await
+        .unwrap();
+        assert_eq!(live_res["all_succeeded"], true, "live_res={live_res}");
+        let live_snap = live_tracker.lock().unwrap().snapshot();
+        assert_eq!(live_snap.state, McpRunState::Succeeded);
+        assert!((live_snap.overall_pct - 100.0).abs() < 0.01);
+        assert_eq!(
+            live_snap.steps.iter().find(|s| s.id == "google_play").unwrap().status,
+            McpStepStatus::Succeeded
+        );
+        assert_eq!(
+            live_snap.steps.iter().find(|s| s.id == "app_store").unwrap().status,
+            McpStepStatus::Succeeded
+        );
+        assert!(live_snap.logs.iter().any(|l| l.mcp_tool.as_deref() == Some("gplay_create_edit")));
+        assert!(live_snap.logs.iter().any(|l| l.mcp_tool.as_deref() == Some("gplay_commit_edit")));
+        assert!(live_snap.logs.iter().any(|l| l.mcp_tool.as_deref() == Some("appstore_list_versions")));
+
+        // Run 3: Cancellation before start
+        let reqs_before_cancel = recorded.lock().await.len();
+        let cancel_tracker = Arc::new(std::sync::Mutex::new(McpProcessTracker::new_publish_run(
+            3,
+            false,
+            proj.app_name.clone(),
+            proj.app_version.clone(),
+            cfg.credential_scope.clone(),
+            true,
+            true,
+            false,
+        )));
+        let cancel_flag = Arc::new(AtomicBool::new(true));
+        let cancel_res = run_mcp_publish_pipeline(
+            cfg,
+            proj,
+            None,
+            "pipeline_cancel.shipapp.json".to_string(),
+            &live_opts,
+            cancel_tracker.clone(),
+            cancel_flag,
+        )
+        .await
+        .unwrap();
+        assert_eq!(cancel_res["cancelled"], true);
+        let cancel_snap = cancel_tracker.lock().unwrap().snapshot();
+        assert_eq!(cancel_snap.state, McpRunState::Cancelled);
+        assert_eq!(
+            recorded.lock().await.len(),
+            reqs_before_cancel,
+            "cancelled run must not hit store endpoints"
+        );
+    });
+}
+
+
 
 
 

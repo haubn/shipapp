@@ -33,6 +33,7 @@ use crate::protocol::{
 
 pub struct McpServer {
     config: StoreConfig,
+    http: reqwest::Client,
     gplay: GooglePlayClient,
     asc: AppStoreConnectClient,
     ai: AiClient,
@@ -45,14 +46,40 @@ impl McpServer {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let gplay = GooglePlayClient::new(config.google_play.clone(), http.clone());
-        let asc = AppStoreConnectClient::new(config.app_store.clone(), http);
+        let asc = AppStoreConnectClient::new(config.app_store.clone(), http.clone());
         let ai = AiClient::new(config.ai.clone());
         Self {
             config,
+            http,
             gplay,
             asc,
             ai,
         }
+    }
+
+    fn resolve_project_config(&self, project_path: Option<&Path>) -> Option<StoreConfig> {
+        let path = project_path?;
+        let ignore_local = std::env::var("SHIPAPP_MCP_IGNORE_LOCAL_CONFIG")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        if ignore_local || !crate::config::has_project_mcp_vault(path) {
+            return None;
+        }
+        let pass = self
+            .config
+            .google_play
+            .vault_passphrase
+            .clone()
+            .or_else(|| self.config.app_store.vault_passphrase.clone())
+            .or_else(crate::config::resolve_vault_passphrase_from_env);
+        let proj_loaded = crate::config::load_project_mcp_profile(path, pass.as_deref());
+        let mut merged = crate::config::merge_project_over_global_store_config(
+            self.config.clone(),
+            &proj_loaded,
+            pass,
+        );
+        let _ = merged.apply_env_overrides();
+        Some(merged)
     }
 
     pub fn tool_definitions() -> Vec<ToolDefinition> {
@@ -60,10 +87,15 @@ impl McpServer {
             // === Diagnostics (1) ===
             ToolDefinition {
                 name: "store_auth_status",
-                description: "Check configuration and key validity for Google Play Console and Apple App Store Connect (never returns secrets or private keys).",
+                description: "Check configuration and key validity for Google Play Console and Apple App Store Connect (never returns secrets or private keys). Optionally pass project_path to inspect a project's dedicated encrypted vault merged with global defaults.",
                 input_schema: json!({
                     "type": "object",
-                    "properties": {},
+                    "properties": {
+                        "project_path": {
+                            "type": "string",
+                            "description": "Optional .shipapp.json path to check its per-project encrypted vault."
+                        }
+                    },
                     "additionalProperties": false
                 }),
                 annotations: ToolAnnotations::read_only(false),
@@ -1090,7 +1122,14 @@ impl McpServer {
         };
 
         match name {
-            "store_auth_status" => Ok(self.config.auth_status_json()),
+            "store_auth_status" => {
+                let proj_path = opt_str("project_path").map(Path::new);
+                if let Some(merged) = self.resolve_project_config(proj_path) {
+                    Ok(merged.auth_status_json())
+                } else {
+                    Ok(self.config.auth_status_json())
+                }
+            }
 
             // Google Play Console
             "gplay_create_edit" => self.gplay.create_edit(opt_str("package_name")).await,
@@ -1383,9 +1422,14 @@ impl McpServer {
                 .await?
             }
             "shipapp_sync_google_play_assets" => {
+                let proj_path = Path::new(req_str("project_path")?);
+                let proj_gplay = self.resolve_project_config(Some(proj_path)).map(|cfg| {
+                    GooglePlayClient::new(cfg.google_play, self.http.clone())
+                });
+                let gplay_ref = proj_gplay.as_ref().unwrap_or(&self.gplay);
                 sync_google_play_assets(
-                    &self.gplay,
-                    Path::new(req_str("project_path")?),
+                    gplay_ref,
+                    proj_path,
                     opt_str("package_name"),
                     opt_str("export_dir").map(Path::new),
                     opt_str_vec("locales"),
@@ -1401,9 +1445,14 @@ impl McpServer {
                 .await
             }
             "shipapp_sync_app_store_assets" => {
+                let proj_path = Path::new(req_str("project_path")?);
+                let proj_asc = self.resolve_project_config(Some(proj_path)).map(|cfg| {
+                    AppStoreConnectClient::new(cfg.app_store, self.http.clone())
+                });
+                let asc_ref = proj_asc.as_ref().unwrap_or(&self.asc);
                 sync_app_store_assets(
-                    &self.asc,
-                    Path::new(req_str("project_path")?),
+                    asc_ref,
+                    proj_path,
                     opt_str("app_id"),
                     opt_str("app_info_id"),
                     opt_str("version_id"),
@@ -1418,6 +1467,17 @@ impl McpServer {
                 .await
             }
             "shipapp_sync_both_stores" => {
+                let proj_path = Path::new(req_str("project_path")?);
+                let proj_clients = self.resolve_project_config(Some(proj_path)).map(|cfg| {
+                    (
+                        GooglePlayClient::new(cfg.google_play, self.http.clone()),
+                        AppStoreConnectClient::new(cfg.app_store, self.http.clone()),
+                    )
+                });
+                let (gplay_ref, asc_ref) = match proj_clients.as_ref() {
+                    Some((gp, asc)) => (gp, asc),
+                    None => (&self.gplay, &self.asc),
+                };
                 let platforms = opt_str_vec("platforms").unwrap_or_else(|| vec!["both".to_string()]);
                 let opts = SyncBothStoresOptions {
                     platforms,
@@ -1436,13 +1496,7 @@ impl McpServer {
                     dry_run: opt_bool("dry_run", true),
                     skip_validation: opt_bool("skip_validation", false),
                 };
-                sync_both_stores(
-                    &self.gplay,
-                    &self.asc,
-                    Path::new(req_str("project_path")?),
-                    &opts,
-                )
-                .await
+                sync_both_stores(gplay_ref, asc_ref, proj_path, &opts).await
             }
             "shipapp_list_projects" => tokio::task::spawn_blocking(list_workspace_projects).await?,
             "shipapp_manage_versions" => {
@@ -1860,7 +1914,17 @@ impl McpServer {
                     commit_google_play: opt_bool("commit_google_play", false),
                     dry_run: opt_bool("dry_run", true),
                 };
-                autopublish_localized_store_update(&self.ai, &self.gplay, &self.asc, &opts).await
+                let proj_clients = self.resolve_project_config(Some(&opts.project_path)).map(|cfg| {
+                    (
+                        GooglePlayClient::new(cfg.google_play, self.http.clone()),
+                        AppStoreConnectClient::new(cfg.app_store, self.http.clone()),
+                    )
+                });
+                let (gplay_ref, asc_ref) = match proj_clients.as_ref() {
+                    Some((gp, asc)) => (gp, asc),
+                    None => (&self.gplay, &self.asc),
+                };
+                autopublish_localized_store_update(&self.ai, gplay_ref, asc_ref, &opts).await
             }
 
             unknown => bail!("Unknown tool: {unknown}"),

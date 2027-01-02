@@ -180,6 +180,7 @@ impl ShipAppView {
                 self.proj_new_bundle_input
                     .update(cx, |s, cx| s.set_value("", window, cx));
                 self.sync_controls_from_model(window, cx);
+                self.reload_mcp_vault_for_active_project(window, cx);
                 self.refresh_validation(cx);
                 self.schedule_render_all(cx);
                 let msg = format!(
@@ -241,6 +242,7 @@ impl ShipAppView {
                 }
                 self.sync_workspace_for_current_project();
                 self.sync_controls_from_model(window, cx);
+                self.reload_mcp_vault_for_active_project(window, cx);
                 self.refresh_validation(cx);
                 self.schedule_render_all(cx);
                 let msg = format!(
@@ -632,6 +634,7 @@ pub fn render_projects_view(
             let dot_hex = HexColor::from_hex(&rec.accent_hex)
                 .map(|c| c.to_u32())
                 .unwrap_or(0x7c3aed);
+            let has_proj_key = shipapp_mcp::has_project_encrypted_vault(&rec.path);
             let id_open = rec.id.clone();
             let id_pin = rec.id.clone();
             let id_dup = rec.id.clone();
@@ -694,6 +697,13 @@ pub fn render_projects_view(
                                 .items_center()
                                 .gap_1()
                                 .flex_shrink_0()
+                                .when(has_proj_key, |r| {
+                                    r.child(badge_tag(
+                                        "KEY",
+                                        rgba(0x10b98126).into(),
+                                        rgb(0x34d399).into(),
+                                    ))
+                                })
                                 .when(rec.pinned, |r| {
                                     r.child(badge_tag(
                                         "PIN",

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_GOOGLE_PLAY_API_BASE_URL: &str = "https://androidpublisher.googleapis.com";
 pub const DEFAULT_GOOGLE_OAUTH_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -19,6 +19,7 @@ pub struct StoreConfig {
     pub vault_status: VaultStatusKind,
     pub vault_error: Option<String>,
     pub vault_path: Option<PathBuf>,
+    pub credential_scope: String,
 }
 
 impl fmt::Debug for StoreConfig {
@@ -30,6 +31,7 @@ impl fmt::Debug for StoreConfig {
             .field("vault_status", &self.vault_status)
             .field("vault_error", &self.vault_error)
             .field("vault_path", &self.vault_path)
+            .field("credential_scope", &self.credential_scope)
             .finish()
     }
 }
@@ -202,6 +204,84 @@ pub fn mcp_plain_config_path() -> Option<PathBuf> {
     mcp_config_dir().map(|d| d.join("mcp_config.json"))
 }
 
+pub fn mcp_project_vaults_dir() -> Option<PathBuf> {
+    mcp_config_dir().map(|d| d.join("project_vaults"))
+}
+
+pub fn project_vault_key_for_path(project_path: &Path) -> String {
+    let norm = fs::canonicalize(project_path).unwrap_or_else(|_| project_path.to_path_buf());
+    let norm_str = norm.to_string_lossy();
+    let digest = ring::digest::digest(&ring::digest::SHA256, norm_str.as_bytes());
+    let hash16 = hex::encode(&digest.as_ref()[..8]);
+
+    let raw_name = {
+        let stem = project_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if stem.eq_ignore_ascii_case("project.shipapp") || stem.eq_ignore_ascii_case("project") {
+            project_path
+                .parent()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("app")
+        } else {
+            stem.strip_suffix(".shipapp").unwrap_or(stem)
+        }
+    };
+    let mut slug: String = raw_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while slug.contains("--") {
+        slug = slug.replace("--", "-");
+    }
+    let slug = slug.trim_matches(|c| c == '-' || c == '_');
+    let slug: String = if slug.is_empty() {
+        "app".to_string()
+    } else {
+        slug.chars().take(24).collect()
+    };
+    format!("{slug}_{hash16}")
+}
+
+pub fn mcp_project_vault_path_in_dir(config_dir: &Path, project_path: &Path) -> PathBuf {
+    let key = project_vault_key_for_path(project_path);
+    config_dir.join("project_vaults").join(format!("{key}.enc"))
+}
+
+pub fn mcp_project_plain_config_path_in_dir(config_dir: &Path, project_path: &Path) -> PathBuf {
+    let key = project_vault_key_for_path(project_path);
+    config_dir
+        .join("project_vaults")
+        .join(format!("{key}.json"))
+}
+
+pub fn mcp_project_vault_path(project_path: &Path) -> Option<PathBuf> {
+    let key = project_vault_key_for_path(project_path);
+    mcp_project_vaults_dir().map(|d| d.join(format!("{key}.enc")))
+}
+
+pub fn mcp_project_plain_config_path(project_path: &Path) -> Option<PathBuf> {
+    let key = project_vault_key_for_path(project_path);
+    mcp_project_vaults_dir().map(|d| d.join(format!("{key}.json")))
+}
+
+pub fn has_project_encrypted_vault(project_path: &Path) -> bool {
+    mcp_project_vault_path(project_path).is_some_and(|p| p.is_file())
+}
+
+pub fn has_project_mcp_vault(project_path: &Path) -> bool {
+    has_project_encrypted_vault(project_path)
+        || mcp_project_plain_config_path(project_path).is_some_and(|p| p.is_file())
+}
+
 pub fn resolve_vault_passphrase_from_env() -> Option<String> {
     if let Ok(pass) = std::env::var("SHIPAPP_VAULT_PASSPHRASE")
         && !pass.is_empty()
@@ -243,6 +323,11 @@ impl VaultStatusKind {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct McpProfileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_path: Option<String>,
+
     #[serde(default)]
     pub google_play_service_account_path: Option<String>,
     #[serde(default)]
@@ -275,6 +360,8 @@ pub struct McpProfileConfig {
 impl fmt::Debug for McpProfileConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("McpProfileConfig")
+            .field("project_label", &self.project_label)
+            .field("project_path", &self.project_path)
             .field(
                 "google_play_service_account_path",
                 &self.google_play_service_account_path,
@@ -312,6 +399,38 @@ impl fmt::Debug for McpProfileConfig {
 }
 
 impl McpProfileConfig {
+    pub fn has_google_play_auth(&self) -> bool {
+        self.google_play_service_account_json
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .google_play_service_account_path
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .google_play_access_token
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    pub fn has_apple_auth(&self) -> bool {
+        self.apple_issuer_id
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .apple_key_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .apple_private_key_pem
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .apple_private_key_path
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    }
+
     pub fn has_embedded_secrets(&self) -> bool {
         self.google_play_service_account_json
             .as_deref()
@@ -352,6 +471,8 @@ impl McpProfileConfig {
                 }
             }
         }
+        clean_opt(&mut self.project_label);
+        clean_opt(&mut self.project_path);
         clean_opt(&mut self.google_play_service_account_path);
         clean_opt(&mut self.google_play_service_account_json);
         clean_opt(&mut self.google_play_access_token);
@@ -559,6 +680,98 @@ pub fn delete_saved_mcp_configs() -> Result<()> {
     {
         fs::remove_file(&pp)
             .with_context(|| format!("Failed to delete MCP config {}", pp.display()))?;
+    }
+    Ok(())
+}
+
+pub fn load_project_mcp_profile_in_dir(
+    config_dir: &Path,
+    project_path: &Path,
+    passphrase: Option<&str>,
+) -> LoadedMcpProfile {
+    let vp = mcp_project_vault_path_in_dir(config_dir, project_path);
+    let pp = mcp_project_plain_config_path_in_dir(config_dir, project_path);
+    load_mcp_profile_from_paths(Some(&vp), Some(&pp), passphrase)
+}
+
+pub fn load_project_mcp_profile(project_path: &Path, passphrase: Option<&str>) -> LoadedMcpProfile {
+    let vp = mcp_project_vault_path(project_path);
+    let pp = mcp_project_plain_config_path(project_path);
+    load_mcp_profile_from_paths(vp.as_deref(), pp.as_deref(), passphrase)
+}
+
+pub fn save_project_mcp_profile_encrypted_in_dir(
+    config_dir: &Path,
+    project_path: &Path,
+    profile: &McpProfileConfig,
+    passphrase: &str,
+) -> Result<PathBuf> {
+    let vp = mcp_project_vault_path_in_dir(config_dir, project_path);
+    let pp = mcp_project_plain_config_path_in_dir(config_dir, project_path);
+    save_mcp_profile_encrypted_to(&vp, Some(&pp), profile, passphrase)?;
+    Ok(vp)
+}
+
+pub fn save_project_mcp_profile_encrypted(
+    project_path: &Path,
+    profile: &McpProfileConfig,
+    passphrase: &str,
+) -> Result<PathBuf> {
+    let vp = mcp_project_vault_path(project_path)
+        .context("Could not determine per-project MCP vault path")?;
+    let pp = mcp_project_plain_config_path(project_path);
+    save_mcp_profile_encrypted_to(&vp, pp.as_deref(), profile, passphrase)?;
+    Ok(vp)
+}
+
+pub fn save_project_mcp_profile_plain_paths_in_dir(
+    config_dir: &Path,
+    project_path: &Path,
+    profile: &McpProfileConfig,
+) -> Result<PathBuf> {
+    let pp = mcp_project_plain_config_path_in_dir(config_dir, project_path);
+    save_mcp_profile_plain_paths_to(&pp, profile)?;
+    Ok(pp)
+}
+
+pub fn save_project_mcp_profile_plain_paths(
+    project_path: &Path,
+    profile: &McpProfileConfig,
+) -> Result<PathBuf> {
+    let pp = mcp_project_plain_config_path(project_path)
+        .context("Could not determine per-project MCP config path")?;
+    save_mcp_profile_plain_paths_to(&pp, profile)?;
+    Ok(pp)
+}
+
+pub fn delete_project_mcp_configs_in_dir(config_dir: &Path, project_path: &Path) -> Result<()> {
+    let vp = mcp_project_vault_path_in_dir(config_dir, project_path);
+    if vp.exists() {
+        fs::remove_file(&vp).with_context(|| {
+            format!("Failed to delete project encrypted vault {}", vp.display())
+        })?;
+    }
+    let pp = mcp_project_plain_config_path_in_dir(config_dir, project_path);
+    if pp.exists() {
+        fs::remove_file(&pp)
+            .with_context(|| format!("Failed to delete project MCP config {}", pp.display()))?;
+    }
+    Ok(())
+}
+
+pub fn delete_project_mcp_configs(project_path: &Path) -> Result<()> {
+    if let Some(vp) = mcp_project_vault_path(project_path)
+        && vp.exists()
+    {
+        fs::remove_file(&vp).with_context(|| {
+            format!("Failed to delete project encrypted vault {}", vp.display())
+        })?;
+    }
+    if let Some(pp) = mcp_project_plain_config_path(project_path)
+        && pp.exists()
+    {
+        fs::remove_file(&pp)
+            .with_context(|| format!("Failed to delete project MCP config {}", pp.display()))?;
     }
     Ok(())
 }
@@ -878,7 +1091,73 @@ impl StoreConfig {
             vault_status,
             vault_error: None,
             vault_path: mcp_vault_path(),
+            credential_scope: match vault_status {
+                VaultStatusKind::EncryptedLocked
+                | VaultStatusKind::EncryptedUnlocked
+                | VaultStatusKind::InvalidPassphrase => "global_vault".to_string(),
+                VaultStatusKind::PlainPathsOnly => "global_plain".to_string(),
+                VaultStatusKind::None => "none".to_string(),
+            },
         }
+    }
+
+    pub fn apply_env_overrides(&mut self) -> bool {
+        let mut any_cred = false;
+        // Environment variables always override local vault / plain config values.
+        if let Some(v) = non_empty_env("GOOGLE_PLAY_SERVICE_ACCOUNT_PATH")
+            .or_else(|| non_empty_env("GOOGLE_APPLICATION_CREDENTIALS"))
+        {
+            self.google_play.service_account_path = Some(PathBuf::from(v));
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON") {
+            self.google_play.service_account_json = Some(v);
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("GOOGLE_PLAY_ACCESS_TOKEN") {
+            self.google_play.access_token = Some(v);
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("GOOGLE_PLAY_PACKAGE_NAME") {
+            self.google_play.default_package_name = Some(v);
+        }
+        if let Some(v) = non_empty_env("GOOGLE_PLAY_API_BASE_URL") {
+            self.google_play.api_base_url = strip_trailing_slash(v);
+        }
+        if let Some(v) = non_empty_env("GOOGLE_OAUTH_TOKEN_URL") {
+            self.google_play.token_url_override = Some(v);
+        }
+
+        if let Some(v) = non_empty_env("APPLE_ASC_ISSUER_ID") {
+            self.app_store.issuer_id = Some(v);
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("APPLE_ASC_KEY_ID") {
+            self.app_store.key_id = Some(v);
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("APPLE_ASC_PRIVATE_KEY_PATH") {
+            self.app_store.private_key_path = Some(PathBuf::from(v));
+            any_cred = true;
+        }
+        if let Some(v) = non_empty_env("APPLE_ASC_PRIVATE_KEY") {
+            self.app_store.private_key_pem = Some(v);
+            any_cred = true;
+        }
+        if let Some(raw) = non_empty_env("APPLE_ASC_SCOPE") {
+            self.app_store.scopes = raw
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+        if let Some(v) = non_empty_env("APPLE_ASC_APP_ID") {
+            self.app_store.default_app_id = Some(v);
+        }
+        if let Some(v) = non_empty_env("APPLE_ASC_API_BASE_URL") {
+            self.app_store.api_base_url = strip_trailing_slash(v);
+        }
+        any_cred
     }
 
     pub fn from_env() -> Self {
@@ -902,54 +1181,37 @@ impl StoreConfig {
         cfg.vault_error = vault_error;
         cfg.vault_path = vault_path;
 
-        // Environment variables always override local vault / plain config values.
-        if let Some(v) = non_empty_env("GOOGLE_PLAY_SERVICE_ACCOUNT_PATH")
-            .or_else(|| non_empty_env("GOOGLE_APPLICATION_CREDENTIALS"))
-        {
-            cfg.google_play.service_account_path = Some(PathBuf::from(v));
+        let env_overrode = cfg.apply_env_overrides();
+        if env_overrode && cfg.credential_scope == "none" {
+            cfg.credential_scope = "env".to_string();
         }
-        if let Some(v) = non_empty_env("GOOGLE_PLAY_SERVICE_ACCOUNT_JSON") {
-            cfg.google_play.service_account_json = Some(v);
-        }
-        if let Some(v) = non_empty_env("GOOGLE_PLAY_ACCESS_TOKEN") {
-            cfg.google_play.access_token = Some(v);
-        }
-        if let Some(v) = non_empty_env("GOOGLE_PLAY_PACKAGE_NAME") {
-            cfg.google_play.default_package_name = Some(v);
-        }
-        if let Some(v) = non_empty_env("GOOGLE_PLAY_API_BASE_URL") {
-            cfg.google_play.api_base_url = strip_trailing_slash(v);
-        }
-        if let Some(v) = non_empty_env("GOOGLE_OAUTH_TOKEN_URL") {
-            cfg.google_play.token_url_override = Some(v);
-        }
+        cfg
+    }
 
-        if let Some(v) = non_empty_env("APPLE_ASC_ISSUER_ID") {
-            cfg.app_store.issuer_id = Some(v);
-        }
-        if let Some(v) = non_empty_env("APPLE_ASC_KEY_ID") {
-            cfg.app_store.key_id = Some(v);
-        }
-        if let Some(v) = non_empty_env("APPLE_ASC_PRIVATE_KEY_PATH") {
-            cfg.app_store.private_key_path = Some(PathBuf::from(v));
-        }
-        if let Some(v) = non_empty_env("APPLE_ASC_PRIVATE_KEY") {
-            cfg.app_store.private_key_pem = Some(v);
-        }
-        if let Some(raw) = non_empty_env("APPLE_ASC_SCOPE") {
-            cfg.app_store.scopes = raw
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
-        if let Some(v) = non_empty_env("APPLE_ASC_APP_ID") {
-            cfg.app_store.default_app_id = Some(v);
-        }
-        if let Some(v) = non_empty_env("APPLE_ASC_API_BASE_URL") {
-            cfg.app_store.api_base_url = strip_trailing_slash(v);
-        }
+    pub fn from_env_for_project(project_path: &Path) -> Self {
+        let ignore_local = non_empty_env("SHIPAPP_MCP_IGNORE_LOCAL_CONFIG")
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let vault_pass = resolve_vault_passphrase_from_env();
 
+        let mut cfg = if ignore_local {
+            let mut c = Self::from_profile(&McpProfileConfig::default(), vault_pass, VaultStatusKind::None);
+            c.vault_path = None;
+            c
+        } else {
+            let global_loaded = load_mcp_profile(vault_pass.as_deref());
+            let mut global_cfg =
+                Self::from_profile(&global_loaded.profile, vault_pass.clone(), global_loaded.status);
+            global_cfg.vault_error = global_loaded.error;
+            global_cfg.vault_path = global_loaded.vault_path;
+
+            let proj_loaded = load_project_mcp_profile(project_path, vault_pass.as_deref());
+            merge_project_over_global_store_config(global_cfg, &proj_loaded, vault_pass)
+        };
+
+        let env_overrode = cfg.apply_env_overrides();
+        if env_overrode && cfg.credential_scope == "none" {
+            cfg.credential_scope = "env".to_string();
+        }
         cfg
     }
 
@@ -967,11 +1229,23 @@ impl StoreConfig {
             self.vault_status,
             VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
         );
+        let scope = if self.credential_scope.is_empty() {
+            match self.vault_status {
+                VaultStatusKind::EncryptedLocked
+                | VaultStatusKind::EncryptedUnlocked
+                | VaultStatusKind::InvalidPassphrase => "global_vault",
+                VaultStatusKind::PlainPathsOnly => "global_plain",
+                VaultStatusKind::None => "none",
+            }
+        } else {
+            self.credential_scope.as_str()
+        };
         json!({
             "google_play": gp_status,
             "app_store_connect": asc_status,
             "ai": ai_status,
             "vault": {
+                "scope": scope,
                 "mode": self.vault_status.code(),
                 "encrypted": encrypted,
                 "locked": locked,
@@ -983,6 +1257,145 @@ impl StoreConfig {
             }
         })
     }
+}
+
+/// Merges a project-scoped MCP profile over a global `StoreConfig` with strict per-store auth isolation.
+/// When a project vault defines any Google Play or Apple auth credential, the entire credential bundle
+/// for that store is replaced so project and global keys never cross-contaminate.
+pub fn merge_project_over_global_store_config(
+    mut global_cfg: StoreConfig,
+    project_loaded: &LoadedMcpProfile,
+    project_passphrase: Option<String>,
+) -> StoreConfig {
+    let proj_status = project_loaded.status;
+    if proj_status == VaultStatusKind::None {
+        if global_cfg.credential_scope.is_empty() {
+            global_cfg.credential_scope = match global_cfg.vault_status {
+                VaultStatusKind::EncryptedLocked
+                | VaultStatusKind::EncryptedUnlocked
+                | VaultStatusKind::InvalidPassphrase => "global_vault".to_string(),
+                VaultStatusKind::PlainPathsOnly => "global_plain".to_string(),
+                VaultStatusKind::None => "none".to_string(),
+            };
+        }
+        return global_cfg;
+    }
+
+    let proj_profile = &project_loaded.profile;
+    let is_locked = matches!(
+        proj_status,
+        VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+    );
+
+    if is_locked {
+        // Never silently fall back to global store keys when this app has a locked dedicated vault.
+        global_cfg.google_play = GooglePlayConfig {
+            api_base_url: global_cfg.google_play.api_base_url,
+            default_package_name: global_cfg.google_play.default_package_name,
+            ..Default::default()
+        };
+        global_cfg.app_store = AppStoreConnectConfig {
+            api_base_url: global_cfg.app_store.api_base_url,
+            default_app_id: global_cfg.app_store.default_app_id,
+            ..Default::default()
+        };
+    } else {
+        if proj_profile.has_google_play_auth() {
+            global_cfg.google_play.service_account_path = proj_profile
+                .google_play_service_account_path
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| PathBuf::from(s.trim()));
+            global_cfg.google_play.service_account_json = proj_profile
+                .google_play_service_account_json
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            global_cfg.google_play.access_token = proj_profile
+                .google_play_access_token
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            if let Some(tok_url) = proj_profile
+                .google_play_token_url_override
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                global_cfg.google_play.token_url_override = Some(tok_url.trim().to_string());
+            } else {
+                global_cfg.google_play.token_url_override = None;
+            }
+            global_cfg.google_play.vault_passphrase = project_passphrase.clone();
+        }
+        if let Some(pkg) = proj_profile
+            .google_play_default_package_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            global_cfg.google_play.default_package_name = Some(pkg.trim().to_string());
+        }
+        if let Some(gp_url) = proj_profile
+            .google_play_api_base_url
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            global_cfg.google_play.api_base_url = strip_trailing_slash(gp_url.trim().to_string());
+        }
+
+        if proj_profile.has_apple_auth() {
+            global_cfg.app_store.issuer_id = proj_profile
+                .apple_issuer_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+            global_cfg.app_store.key_id = proj_profile
+                .apple_key_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_string());
+            global_cfg.app_store.private_key_path = proj_profile
+                .apple_private_key_path
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| PathBuf::from(s.trim()));
+            global_cfg.app_store.private_key_pem = proj_profile
+                .apple_private_key_pem
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            global_cfg.app_store.scopes = proj_profile.apple_scopes.clone();
+            global_cfg.app_store.vault_passphrase = project_passphrase;
+        }
+        if let Some(app_id) = proj_profile
+            .apple_default_app_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            global_cfg.app_store.default_app_id = Some(app_id.trim().to_string());
+        }
+        if let Some(asc_url) = proj_profile
+            .apple_api_base_url
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            global_cfg.app_store.api_base_url = strip_trailing_slash(asc_url.trim().to_string());
+        }
+    }
+
+    global_cfg.vault_status = proj_status;
+    global_cfg.vault_path = project_loaded
+        .vault_path
+        .clone()
+        .or_else(|| project_loaded.plain_path.clone());
+    global_cfg.vault_error = project_loaded.error.clone();
+    global_cfg.credential_scope = match proj_status {
+        VaultStatusKind::EncryptedLocked
+        | VaultStatusKind::EncryptedUnlocked
+        | VaultStatusKind::InvalidPassphrase => "project_vault".to_string(),
+        VaultStatusKind::PlainPathsOnly => "project_plain".to_string(),
+        VaultStatusKind::None => "none".to_string(),
+    };
+    global_cfg
 }
 
 impl GooglePlayConfig {

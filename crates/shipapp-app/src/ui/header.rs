@@ -158,8 +158,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                 cx,
             )
             .when(
-                view.is_mcp_any_store_ready()
-                    || view.mcp_vault_status == shipapp_mcp::VaultStatusKind::EncryptedLocked,
+                view.is_mcp_any_store_ready() || view.is_active_vault_locked(),
                 |d| {
                     d.child(div().size(px(6.0)).rounded_full().bg(
                         if view.is_mcp_any_store_ready() {

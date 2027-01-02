@@ -48,6 +48,7 @@ pub mod icon_view;
 pub mod layers_inspector;
 pub mod mcp_view;
 pub mod projects_view;
+pub mod publish_view;
 pub mod screenshots_view;
 pub mod status_bar;
 pub mod templates_gallery;
@@ -73,10 +74,25 @@ pub enum AiSubTab {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum McpSubTab {
+pub enum McpCredScope {
     #[default]
-    StoreSync,
-    Credentials,
+    Project,
+    Global,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportSubTab {
+    #[default]
+    ExportAndValidate,
+    PublishMcp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum McpLogFilter {
+    #[default]
+    All,
+    StepsAndRpc,
+    ErrorsAndWarnings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -230,7 +246,19 @@ pub struct ShipAppView {
     pub mcp_encrypt_source_path: Option<PathBuf>,
     pub mcp_binary_cmd: String,
     pub mcp_binary_args: Vec<String>,
-    pub mcp_sub_tab: McpSubTab,
+    pub mcp_cred_scope: McpCredScope,
+    pub mcp_project_profile: shipapp_mcp::McpProfileConfig,
+    pub mcp_project_vault_status: shipapp_mcp::VaultStatusKind,
+    pub mcp_project_vault_path: Option<PathBuf>,
+    pub mcp_project_passphrases: std::collections::HashMap<String, String>,
+    pub mcp_has_project_vault: bool,
+    pub export_sub_tab: ExportSubTab,
+    pub mcp_process: shipapp_mcp::McpProcessSnapshot,
+    pub mcp_process_shared: Arc<Mutex<shipapp_mcp::McpProcessTracker>>,
+    pub mcp_process_cancel: Arc<std::sync::atomic::AtomicBool>,
+    pub mcp_process_run_seq: u64,
+    pub mcp_log_filter: McpLogFilter,
+    pub mcp_publish_show_listings: bool,
     pub mcp_sync_platform: McpSyncPlatform,
     pub mcp_sync_all_locales: bool,
     pub mcp_sync_include_metadata: bool,
@@ -307,6 +335,7 @@ pub struct ShipAppView {
     pub mcp_vault_pass_input: Entity<InputState>,
     pub mcp_vault_pass_confirm_input: Entity<InputState>,
     pub mcp_file_pass_input: Entity<InputState>,
+    pub mcp_quick_unlock_input: Entity<InputState>,
     pub mcp_gp_pkg_input: Entity<InputState>,
     pub mcp_gp_sa_path_input: Entity<InputState>,
     pub mcp_gp_base_url_input: Entity<InputState>,
@@ -552,6 +581,11 @@ impl ShipAppView {
             window,
             cx,
             initial_lang.pick("Tùy chọn (mặc định dùng Vault)…", "Optional (defaults to Vault)…"),
+        );
+        let mcp_quick_unlock_input = mk_masked_input(
+            window,
+            cx,
+            initial_lang.pick("Nhập mật khẩu Vault để mở khóa…", "Enter Vault passphrase to unlock…"),
         );
         let mcp_gp_pkg_input = mk_input(window, cx, "com.example.app");
         let mcp_gp_sa_path_input = mk_input(window, cx, "/path/to/play-service-account.json");
@@ -1241,7 +1275,7 @@ impl ShipAppView {
         );
         let mcp_initial_pass = if loaded_mcp.status == shipapp_mcp::VaultStatusKind::EncryptedUnlocked
         {
-            env_vault_pass
+            env_vault_pass.clone()
         } else {
             None
         };
@@ -1252,6 +1286,50 @@ impl ShipAppView {
         );
         mcp_initial_cfg.vault_error = loaded_mcp.error.clone();
         mcp_initial_cfg.vault_path = loaded_mcp.vault_path.clone();
+
+        let mut mcp_project_passphrases = std::collections::HashMap::new();
+        let (mcp_proj_profile, mcp_proj_status, mcp_proj_vault_path, mcp_has_proj_vault, mcp_proj_err) =
+            if let Some(ref p) = initial_project_path {
+                let loaded_proj = shipapp_mcp::load_project_mcp_profile(p, env_vault_pass.as_deref());
+                let has_vault = loaded_proj.status != shipapp_mcp::VaultStatusKind::None;
+                let pass_for_proj = if loaded_proj.status == shipapp_mcp::VaultStatusKind::EncryptedUnlocked
+                    && let Some(ref ep) = env_vault_pass
+                {
+                    let key = shipapp_mcp::project_vault_key_for_path(p);
+                    mcp_project_passphrases.insert(key, ep.clone());
+                    Some(ep.clone())
+                } else {
+                    None
+                };
+                if has_vault {
+                    mcp_initial_cfg = shipapp_mcp::merge_project_over_global_store_config(
+                        mcp_initial_cfg,
+                        &loaded_proj,
+                        pass_for_proj,
+                    );
+                }
+                (
+                    loaded_proj.profile,
+                    loaded_proj.status,
+                    loaded_proj.vault_path,
+                    has_vault,
+                    loaded_proj.error,
+                )
+            } else {
+                (
+                    shipapp_mcp::McpProfileConfig::default(),
+                    shipapp_mcp::VaultStatusKind::None,
+                    None,
+                    false,
+                    None,
+                )
+            };
+        let mcp_initial_cred_scope = if initial_project_path.is_some() {
+            McpCredScope::Project
+        } else {
+            McpCredScope::Global
+        };
+        let mcp_initial_error = mcp_proj_err.or(loaded_mcp.error);
         let mcp_auth_snapshot = mcp_initial_cfg.auth_status_json();
 
         let (initial_tab, initial_stage) = match std::env::var("SHIPAPP_INITIAL_VIEW")
@@ -1347,13 +1425,25 @@ impl ShipAppView {
             mcp_vault_path: loaded_mcp.vault_path,
             mcp_auth_snapshot,
             mcp_status_message: None,
-            mcp_error: loaded_mcp.error,
+            mcp_error: mcp_initial_error,
             mcp_selected_client: shipapp_mcp::McpClientKind::Antigravity,
             mcp_snippet_use_vault: mcp_initial_use_vault,
             mcp_encrypt_source_path: None,
             mcp_binary_cmd,
             mcp_binary_args,
-            mcp_sub_tab: McpSubTab::StoreSync,
+            mcp_cred_scope: mcp_initial_cred_scope,
+            mcp_project_profile: mcp_proj_profile,
+            mcp_project_vault_status: mcp_proj_status,
+            mcp_project_vault_path: mcp_proj_vault_path,
+            mcp_project_passphrases,
+            mcp_has_project_vault: mcp_has_proj_vault,
+            export_sub_tab: ExportSubTab::ExportAndValidate,
+            mcp_process: shipapp_mcp::McpProcessSnapshot::default(),
+            mcp_process_shared: Arc::new(Mutex::new(shipapp_mcp::McpProcessTracker::idle())),
+            mcp_process_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            mcp_process_run_seq: 0,
+            mcp_log_filter: McpLogFilter::All,
+            mcp_publish_show_listings: true,
             mcp_sync_platform: McpSyncPlatform::Both,
             mcp_sync_all_locales: true,
             mcp_sync_include_metadata: true,
@@ -1424,6 +1514,7 @@ impl ShipAppView {
             mcp_vault_pass_input,
             mcp_vault_pass_confirm_input,
             mcp_file_pass_input,
+            mcp_quick_unlock_input,
             mcp_gp_pkg_input,
             mcp_gp_sa_path_input,
             mcp_gp_base_url_input,
@@ -1487,7 +1578,7 @@ impl ShipAppView {
             .update(cx, |s, cx| s.set_value("1", window, cx));
         view.sync_ai_inputs(window, cx);
         view.sync_ai_router_inputs(window, cx);
-        view.sync_mcp_inputs_from_profile(window, cx);
+        view.sync_mcp_inputs_from_active_scope(window, cx);
         shipapp_ai::global_router().update_config(view.ai_config.clone());
         if view.ai_config.gateway.enabled {
             match shipapp_ai::start_gateway_background(view.ai_config.clone()) {
@@ -1937,6 +2028,7 @@ impl ShipAppView {
         self.dirty = false;
         self.last_export_summary = None;
         self.sync_controls_from_model(window, cx);
+        self.reload_mcp_vault_for_active_project(window, cx);
         self.refresh_validation(cx);
         self.schedule_render_all(cx);
         let msg = self.ui_lang.pick("Đã tạo dự án mẫu mới", "Created new demo project");
@@ -1973,6 +2065,7 @@ impl ShipAppView {
                             }
                             let _ = win_handle.update(cx, |_, window, cx| {
                                 view.sync_controls_from_model(window, cx);
+                                view.reload_mcp_vault_for_active_project(window, cx);
                                 let msg = format!(
                                     "{}: {}",
                                     view.ui_lang.pick("Đã mở", "Opened"),
@@ -2038,6 +2131,7 @@ impl ShipAppView {
                         view.dirty = false;
                         view.sync_workspace_for_current_project();
                         let _ = win_handle.update(cx, |_, window, cx| {
+                            view.reload_mcp_vault_for_active_project(window, cx);
                             let msg = view
                                 .ui_lang
                                 .pick("Đã lưu dự án thành công", "Saved project");

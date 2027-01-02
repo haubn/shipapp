@@ -1,5 +1,5 @@
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::Input;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable, WindowExt};
 use gpui_kit::{
@@ -7,14 +7,18 @@ use gpui_kit::{
     PathPromptOptions, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
     rgb, rgba,
 };
-use shipapp_core::{LocaleEntry, UiLang, find_store_locale};
+use shipapp_core::UiLang;
 use shipapp_mcp::config::{AppStoreConnectConfig, GooglePlayConfig, StoreConfig};
 use shipapp_mcp::{
-    ENCRYPTED_FILE_EXT, McpClientKind, McpProfileConfig, PassphraseStrength, SyncBothStoresOptions,
-    VaultStatusKind, decrypt_file, delete_saved_mcp_configs, detect_mcp_binary_command,
-    encrypt_file, evaluate_passphrase_strength, generate_client_config_snippet,
-    is_encrypted_envelope_bytes, load_mcp_profile, mcp_plain_config_path, mcp_vault_path,
-    save_mcp_profile_encrypted, save_mcp_profile_plain_paths,
+    ENCRYPTED_FILE_EXT, LoadedMcpProfile, McpClientKind, McpProfileConfig, PassphraseStrength,
+    VaultStatusKind, decrypt_file, delete_project_mcp_configs, delete_saved_mcp_configs,
+    detect_mcp_binary_command, encrypt_file, evaluate_passphrase_strength,
+    generate_client_config_snippet, has_project_encrypted_vault, is_encrypted_envelope_bytes,
+    load_mcp_profile, load_project_mcp_profile, mcp_plain_config_path,
+    mcp_project_plain_config_path, mcp_project_vault_path, mcp_vault_path,
+    merge_project_over_global_store_config, project_vault_key_for_path,
+    save_mcp_profile_encrypted, save_mcp_profile_plain_paths, save_project_mcp_profile_encrypted,
+    save_project_mcp_profile_plain_paths,
 };
 use std::path::PathBuf;
 
@@ -22,7 +26,7 @@ use crate::ui::helpers::{
     accent_violet, accent_violet_soft, accent_violet_text, badge_tag, compact_copy_error_btn,
     error_banner, field_label, pill_chip, section_card, section_header, ui_icon,
 };
-use crate::ui::{McpSubTab, McpSyncPlatform, ShipAppView};
+use crate::ui::{ActiveTab, ExportSubTab, McpCredScope, ShipAppView};
 
 fn pick<'a>(lang: UiLang, en: &'a str, vi: &'a str) -> &'a str {
     lang.pick(vi, en)
@@ -34,47 +38,6 @@ fn opt_non_empty(raw: String) -> Option<String> {
         None
     } else {
         Some(trimmed.to_string())
-    }
-}
-
-fn truncate_chars(s: &str, max: usize) -> String {
-    s.chars().take(max).collect()
-}
-
-fn counter_field_label(
-    label: &str,
-    len: usize,
-    max: usize,
-    cx: &Context<ShipAppView>,
-) -> impl IntoElement {
-    let muted = cx.theme().muted_foreground;
-    let color: gpui_kit::Hsla = if len > max {
-        rgb(0xf87171).into()
-    } else if len > 0 {
-        rgb(0x34d399).into()
-    } else {
-        muted
-    };
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(field_label(label, cx))
-        .child(
-            div()
-                .text_size(px(10.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(color)
-                .child(format!("{len}/{max}")),
-        )
-}
-
-fn sync_platform_code(p: McpSyncPlatform) -> &'static str {
-    match p {
-        McpSyncPlatform::Both => "both",
-        McpSyncPlatform::GooglePlay => "google_play",
-        McpSyncPlatform::AppStore => "app_store",
     }
 }
 
@@ -98,54 +61,166 @@ fn strength_colors(strength: PassphraseStrength) -> (gpui_kit::Hsla, gpui_kit::H
 }
 
 // ---------------------------------------------------------------------------
-// MCP & Encrypted Vault Actions on ShipAppView
+// Per-Project & Global Encrypted Vault Actions on ShipAppView
 // ---------------------------------------------------------------------------
 impl ShipAppView {
+    pub fn active_project_vault_key(&self) -> Option<String> {
+        self.project_path
+            .as_deref()
+            .map(project_vault_key_for_path)
+    }
+
     pub fn is_mcp_any_store_ready(&self) -> bool {
         self.mcp_auth_snapshot["google_play"]["key_valid"] == true
             || self.mcp_auth_snapshot["app_store_connect"]["key_valid"] == true
     }
 
-    pub fn sync_mcp_inputs_from_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn is_active_vault_locked(&self) -> bool {
+        let proj_locked = self.mcp_has_project_vault
+            && matches!(
+                self.mcp_project_vault_status,
+                VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+            );
+        let global_locked = !self.mcp_has_project_vault
+            && matches!(
+                self.mcp_vault_status,
+                VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+            );
+        proj_locked || global_locked
+    }
+
+    fn active_profile(&self) -> &McpProfileConfig {
+        match self.mcp_cred_scope {
+            McpCredScope::Project => &self.mcp_project_profile,
+            McpCredScope::Global => &self.mcp_profile,
+        }
+    }
+
+    fn active_profile_mut(&mut self) -> &mut McpProfileConfig {
+        match self.mcp_cred_scope {
+            McpCredScope::Project => &mut self.mcp_project_profile,
+            McpCredScope::Global => &mut self.mcp_profile,
+        }
+    }
+
+    fn active_vault_status(&self) -> VaultStatusKind {
+        match self.mcp_cred_scope {
+            McpCredScope::Project => self.mcp_project_vault_status,
+            McpCredScope::Global => self.mcp_vault_status,
+        }
+    }
+
+    fn active_project_passphrase(&self) -> Option<String> {
+        self.active_project_vault_key()
+            .and_then(|k| self.mcp_project_passphrases.get(&k).cloned())
+    }
+
+    fn active_scope_passphrase(&self, cx: &Context<Self>) -> Option<String> {
+        let stored = match self.mcp_cred_scope {
+            McpCredScope::Project => self.active_project_passphrase(),
+            McpCredScope::Global => self.mcp_vault_passphrase.clone(),
+        };
+        stored
+            .or_else(|| {
+                let typed = self.mcp_vault_pass_input.read(cx).value().to_string();
+                (!typed.is_empty()).then_some(typed)
+            })
+            .or_else(|| {
+                let fpass = self.mcp_file_pass_input.read(cx).value().to_string();
+                (!fpass.is_empty()).then_some(fpass)
+            })
+    }
+
+    pub fn reload_mcp_vault_for_active_project(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.mcp_project_profile.scrub_secrets();
+        self.mcp_apple_versions.clear();
+        self.mcp_sync_last_report = None;
+
+        if let Some(path) = self.project_path.clone() {
+            let key = project_vault_key_for_path(&path);
+            let env_pass = shipapp_mcp::config::resolve_vault_passphrase_from_env();
+            let remembered = self.mcp_project_passphrases.get(&key).cloned();
+            let candidate = remembered
+                .as_deref()
+                .or(self.mcp_vault_passphrase.as_deref())
+                .or(env_pass.as_deref());
+
+            let loaded = load_project_mcp_profile(&path, candidate);
+            let has_vault = loaded.status != VaultStatusKind::None;
+            if loaded.status == VaultStatusKind::EncryptedUnlocked
+                && let Some(used) = candidate
+            {
+                self.mcp_project_passphrases
+                    .insert(key, used.to_string());
+            }
+            self.mcp_project_profile = loaded.profile;
+            self.mcp_project_vault_status = loaded.status;
+            self.mcp_project_vault_path = loaded.vault_path;
+            self.mcp_has_project_vault = has_vault;
+            if has_vault {
+                self.mcp_cred_scope = McpCredScope::Project;
+            }
+            if let Some(err) = loaded.error {
+                self.mcp_error = Some(err);
+            }
+        } else {
+            self.mcp_project_profile = McpProfileConfig::default();
+            self.mcp_project_vault_status = VaultStatusKind::None;
+            self.mcp_project_vault_path = None;
+            self.mcp_has_project_vault = false;
+            self.mcp_cred_scope = McpCredScope::Global;
+        }
+
+        self.sync_mcp_inputs_from_active_scope(window, cx);
+        self.refresh_mcp_auth_status(cx);
+    }
+
+    pub fn switch_mcp_cred_scope(
+        &mut self,
+        scope: McpCredScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mcp_cred_scope == scope {
+            return;
+        }
+        self.read_mcp_inputs_into_active_profile(cx);
+        self.mcp_cred_scope = scope;
+        self.sync_mcp_inputs_from_active_scope(window, cx);
+        self.refresh_mcp_auth_status(cx);
+        self.mcp_error = None;
+        cx.notify();
+    }
+
+    pub fn sync_mcp_inputs_from_active_scope(
+        &mut self,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let prev = self.syncing_inputs;
         self.syncing_inputs = true;
 
-        let gp_pkg = self
-            .mcp_profile
+        let profile = self.active_profile().clone();
+        let gp_pkg = profile
             .google_play_default_package_name
-            .clone()
             .unwrap_or_default();
-        let gp_path = self
-            .mcp_profile
+        let gp_path = profile
             .google_play_service_account_path
-            .clone()
             .unwrap_or_default();
-        let gp_base = self
-            .mcp_profile
+        let gp_base = profile
             .google_play_api_base_url
-            .clone()
             .unwrap_or_else(|| shipapp_mcp::config::DEFAULT_GOOGLE_PLAY_API_BASE_URL.to_string());
 
-        let apple_issuer = self
-            .mcp_profile
-            .apple_issuer_id
-            .clone()
-            .unwrap_or_default();
-        let apple_key_id = self.mcp_profile.apple_key_id.clone().unwrap_or_default();
-        let apple_p8_path = self
-            .mcp_profile
-            .apple_private_key_path
-            .clone()
-            .unwrap_or_default();
-        let apple_app_id = self
-            .mcp_profile
-            .apple_default_app_id
-            .clone()
-            .unwrap_or_default();
-        let apple_base = self
-            .mcp_profile
+        let apple_issuer = profile.apple_issuer_id.unwrap_or_default();
+        let apple_key_id = profile.apple_key_id.unwrap_or_default();
+        let apple_p8_path = profile.apple_private_key_path.unwrap_or_default();
+        let apple_app_id = profile.apple_default_app_id.unwrap_or_default();
+        let apple_base = profile
             .apple_api_base_url
-            .clone()
             .unwrap_or_else(|| shipapp_mcp::config::DEFAULT_APPLE_ASC_API_BASE_URL.to_string());
         let bin_cmd = self.mcp_binary_cmd.clone();
 
@@ -171,24 +246,25 @@ impl ShipAppView {
         self.syncing_inputs = prev;
     }
 
-    pub fn read_mcp_inputs_into_profile(&mut self, cx: &Context<Self>) {
-        self.mcp_profile.google_play_default_package_name =
-            opt_non_empty(self.mcp_gp_pkg_input.read(cx).value().to_string());
-        self.mcp_profile.google_play_service_account_path =
-            opt_non_empty(self.mcp_gp_sa_path_input.read(cx).value().to_string());
-        self.mcp_profile.google_play_api_base_url =
-            opt_non_empty(self.mcp_gp_base_url_input.read(cx).value().to_string());
+    pub fn read_mcp_inputs_into_active_profile(&mut self, cx: &App) {
+        let gp_pkg = opt_non_empty(self.mcp_gp_pkg_input.read(cx).value().to_string());
+        let gp_path = opt_non_empty(self.mcp_gp_sa_path_input.read(cx).value().to_string());
+        let gp_base = opt_non_empty(self.mcp_gp_base_url_input.read(cx).value().to_string());
+        let apple_issuer = opt_non_empty(self.mcp_apple_issuer_input.read(cx).value().to_string());
+        let apple_key_id = opt_non_empty(self.mcp_apple_key_id_input.read(cx).value().to_string());
+        let apple_p8_path = opt_non_empty(self.mcp_apple_key_path_input.read(cx).value().to_string());
+        let apple_app_id = opt_non_empty(self.mcp_apple_app_id_input.read(cx).value().to_string());
+        let apple_base = opt_non_empty(self.mcp_apple_base_url_input.read(cx).value().to_string());
 
-        self.mcp_profile.apple_issuer_id =
-            opt_non_empty(self.mcp_apple_issuer_input.read(cx).value().to_string());
-        self.mcp_profile.apple_key_id =
-            opt_non_empty(self.mcp_apple_key_input_or_id(cx).to_string());
-        self.mcp_profile.apple_private_key_path =
-            opt_non_empty(self.mcp_apple_key_path_input.read(cx).value().to_string());
-        self.mcp_profile.apple_default_app_id =
-            opt_non_empty(self.mcp_apple_app_id_input.read(cx).value().to_string());
-        self.mcp_profile.apple_api_base_url =
-            opt_non_empty(self.mcp_apple_base_url_input.read(cx).value().to_string());
+        let profile = self.active_profile_mut();
+        profile.google_play_default_package_name = gp_pkg;
+        profile.google_play_service_account_path = gp_path;
+        profile.google_play_api_base_url = gp_base;
+        profile.apple_issuer_id = apple_issuer;
+        profile.apple_key_id = apple_key_id;
+        profile.apple_private_key_path = apple_p8_path;
+        profile.apple_default_app_id = apple_app_id;
+        profile.apple_api_base_url = apple_base;
 
         let typed_bin = self
             .mcp_binary_path_input
@@ -206,24 +282,101 @@ impl ShipAppView {
         }
     }
 
-    fn mcp_apple_key_input_or_id(&self, cx: &Context<Self>) -> String {
-        self.mcp_apple_key_id_input.read(cx).value().to_string()
+    pub fn effective_store_config_for_sync(&mut self, cx: &App) -> StoreConfig {
+        self.read_mcp_inputs_into_active_profile(cx);
+        let global_pass = self.mcp_vault_passphrase.clone().or_else(|| {
+            let typed = self.mcp_vault_pass_input.read(cx).value().to_string();
+            (!typed.is_empty()).then_some(typed)
+        });
+        let mut global_cfg =
+            StoreConfig::from_profile(&self.mcp_profile, global_pass.clone(), self.mcp_vault_status);
+        global_cfg.vault_path = self.mcp_vault_path.clone().or_else(mcp_vault_path);
+
+        let proj_pass = self.active_project_passphrase().or(global_pass);
+        let mut cfg = if self.mcp_has_project_vault
+            || self.mcp_project_profile.has_google_play_auth()
+            || self.mcp_project_profile.has_apple_auth()
+            || self
+                .mcp_project_profile
+                .google_play_default_package_name
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || self
+                .mcp_project_profile
+                .apple_default_app_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            let loaded_proj = LoadedMcpProfile {
+                profile: self.mcp_project_profile.clone(),
+                status: if self.mcp_project_vault_status == VaultStatusKind::None {
+                    VaultStatusKind::PlainPathsOnly
+                } else {
+                    self.mcp_project_vault_status
+                },
+                vault_path: self.mcp_project_vault_path.clone().or_else(|| {
+                    self.project_path
+                        .as_deref()
+                        .and_then(mcp_project_vault_path)
+                }),
+                plain_path: self
+                    .project_path
+                    .as_deref()
+                    .and_then(mcp_project_plain_config_path),
+                error: None,
+            };
+            merge_project_over_global_store_config(global_cfg, &loaded_proj, proj_pass)
+        } else {
+            global_cfg
+        };
+
+        // Respect lock isolation: don't silently backfill keys from env only when a project vault is locked?
+        // Only backfill from env when the active vault is NOT locked.
+        let is_locked = matches!(
+            cfg.vault_status,
+            VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+        );
+        if !is_locked {
+            let env_cfg = StoreConfig::from_env();
+            if cfg.google_play.service_account_path.is_none()
+                && cfg.google_play.service_account_json.is_none()
+                && cfg.google_play.access_token.is_none()
+            {
+                cfg.google_play.service_account_path = env_cfg.google_play.service_account_path;
+                cfg.google_play.service_account_json = env_cfg.google_play.service_account_json;
+                cfg.google_play.access_token = env_cfg.google_play.access_token;
+                if cfg.google_play.vault_passphrase.is_none() {
+                    cfg.google_play.vault_passphrase = env_cfg.google_play.vault_passphrase;
+                }
+            }
+            if cfg.google_play.default_package_name.is_none() {
+                cfg.google_play.default_package_name = env_cfg.google_play.default_package_name;
+            }
+            if cfg.app_store.issuer_id.is_none() {
+                cfg.app_store.issuer_id = env_cfg.app_store.issuer_id;
+            }
+            if cfg.app_store.key_id.is_none() {
+                cfg.app_store.key_id = env_cfg.app_store.key_id;
+            }
+            if cfg.app_store.private_key_path.is_none() && cfg.app_store.private_key_pem.is_none() {
+                cfg.app_store.private_key_path = env_cfg.app_store.private_key_path;
+                cfg.app_store.private_key_pem = env_cfg.app_store.private_key_pem;
+                if cfg.app_store.vault_passphrase.is_none() {
+                    cfg.app_store.vault_passphrase = env_cfg.app_store.vault_passphrase;
+                }
+            }
+            if cfg.app_store.default_app_id.is_none() {
+                cfg.app_store.default_app_id = env_cfg.app_store.default_app_id;
+            }
+            if cfg.credential_scope == "none" && env_cfg.credential_scope != "none" {
+                cfg.credential_scope = env_cfg.credential_scope;
+            }
+        }
+        cfg
     }
 
-    pub fn refresh_mcp_auth_status(&mut self, cx: &mut Context<Self>) {
-        self.read_mcp_inputs_into_profile(cx);
-        let pass = self
-            .mcp_vault_passphrase
-            .clone()
-            .or_else(|| {
-                let typed = self.mcp_vault_pass_input.read(cx).value().to_string();
-                (!typed.is_empty()).then_some(typed)
-            })
-            .or_else(|| {
-                let fpass = self.mcp_file_pass_input.read(cx).value().to_string();
-                (!fpass.is_empty()).then_some(fpass)
-            });
-        let cfg = StoreConfig::from_profile(&self.mcp_profile, pass, self.mcp_vault_status);
+    pub fn refresh_mcp_auth_status(&mut self, cx: &App) {
+        let cfg = self.effective_store_config_for_sync(cx);
         self.mcp_auth_snapshot = cfg.auth_status_json();
     }
 
@@ -232,15 +385,15 @@ impl ShipAppView {
         if !file_pass.is_empty() {
             return Some(file_pass);
         }
-        let vault_typed = self.mcp_vault_pass_input.read(cx).value().to_string();
-        if !vault_typed.is_empty() {
-            return Some(vault_typed);
-        }
-        self.mcp_vault_passphrase.clone()
+        self.active_scope_passphrase(cx)
     }
 
-    pub fn unlock_mcp_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pass = self.mcp_vault_pass_input.read(cx).value().to_string();
+    pub fn unlock_active_vault_with_passphrase(
+        &mut self,
+        pass: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if pass.is_empty() {
             self.mcp_error = Some(
                 pick(
@@ -253,41 +406,125 @@ impl ShipAppView {
             cx.notify();
             return;
         }
-        let loaded = load_mcp_profile(Some(&pass));
-        match loaded.status {
-            VaultStatusKind::EncryptedUnlocked => {
-                self.mcp_profile = loaded.profile;
-                self.mcp_vault_status = VaultStatusKind::EncryptedUnlocked;
-                self.mcp_vault_path = loaded.vault_path;
-                self.mcp_vault_passphrase = Some(pass);
-                self.mcp_snippet_use_vault = true;
-                self.mcp_error = None;
-                self.mcp_status_message = Some(
-                    pick(
-                        self.ui_lang,
-                        "Vault unlocked in memory (AES-256-GCM verified).",
-                        "Đã mở khóa Vault trong RAM (đã xác thực AES-256-GCM).",
-                    )
-                    .to_string(),
-                );
-                self.sync_mcp_inputs_from_profile(window, cx);
-                self.refresh_mcp_auth_status(cx);
+
+        let target_scope = if self.active_tab == ActiveTab::Export {
+            if self.mcp_has_project_vault
+                && matches!(
+                    self.mcp_project_vault_status,
+                    VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+                )
+            {
+                McpCredScope::Project
+            } else {
+                McpCredScope::Global
             }
-            _ => {
-                self.mcp_vault_status = loaded.status;
-                self.mcp_error = Some(
-                    loaded.error.unwrap_or_else(|| {
-                        "Failed to unlock vault: incorrect passphrase.".to_string()
-                    }),
-                );
-                self.mcp_status_message = None;
+        } else {
+            self.mcp_cred_scope
+        };
+
+        match target_scope {
+            McpCredScope::Project => {
+                let Some(path) = self.project_path.clone() else {
+                    self.mcp_error = Some(
+                        pick(
+                            self.ui_lang,
+                            "Save this project first before unlocking its per-project vault.",
+                            "Hãy lưu dự án trước khi mở khóa Vault riêng của dự án.",
+                        )
+                        .to_string(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                let loaded = load_project_mcp_profile(&path, Some(&pass));
+                match loaded.status {
+                    VaultStatusKind::EncryptedUnlocked => {
+                        let key = project_vault_key_for_path(&path);
+                        self.mcp_project_passphrases.insert(key, pass.clone());
+                        self.mcp_project_profile = loaded.profile;
+                        self.mcp_project_vault_status = VaultStatusKind::EncryptedUnlocked;
+                        self.mcp_project_vault_path = loaded.vault_path;
+                        self.mcp_has_project_vault = true;
+                        self.mcp_snippet_use_vault = true;
+                        // Also unlock global vault silently if it uses the same passphrase
+                        if matches!(
+                            self.mcp_vault_status,
+                            VaultStatusKind::EncryptedLocked | VaultStatusKind::InvalidPassphrase
+                        ) {
+                            let g = load_mcp_profile(Some(&pass));
+                            if g.status == VaultStatusKind::EncryptedUnlocked {
+                                self.mcp_profile = g.profile;
+                                self.mcp_vault_status = VaultStatusKind::EncryptedUnlocked;
+                                self.mcp_vault_path = g.vault_path;
+                                self.mcp_vault_passphrase = Some(pass);
+                            }
+                        }
+                        self.mcp_quick_unlock_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        self.mcp_error = None;
+                        self.mcp_status_message = Some(
+                            pick(
+                                self.ui_lang,
+                                "Per-project vault unlocked in memory (AES-256-GCM verified).",
+                                "Đã mở khóa Vault riêng của dự án trong RAM (AES-256-GCM).",
+                            )
+                            .to_string(),
+                        );
+                        self.sync_mcp_inputs_from_active_scope(window, cx);
+                        self.refresh_mcp_auth_status(cx);
+                    }
+                    _ => {
+                        self.mcp_project_vault_status = loaded.status;
+                        self.mcp_error = Some(loaded.error.unwrap_or_else(|| {
+                            "Failed to unlock project vault: incorrect passphrase.".to_string()
+                        }));
+                        self.mcp_status_message = None;
+                    }
+                }
+            }
+            McpCredScope::Global => {
+                let loaded = load_mcp_profile(Some(&pass));
+                match loaded.status {
+                    VaultStatusKind::EncryptedUnlocked => {
+                        self.mcp_profile = loaded.profile;
+                        self.mcp_vault_status = VaultStatusKind::EncryptedUnlocked;
+                        self.mcp_vault_path = loaded.vault_path;
+                        self.mcp_vault_passphrase = Some(pass);
+                        self.mcp_snippet_use_vault = true;
+                        self.mcp_quick_unlock_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        self.mcp_error = None;
+                        self.mcp_status_message = Some(
+                            pick(
+                                self.ui_lang,
+                                "Global vault unlocked in memory (AES-256-GCM verified).",
+                                "Đã mở khóa Vault toàn cục trong RAM (AES-256-GCM).",
+                            )
+                            .to_string(),
+                        );
+                        self.sync_mcp_inputs_from_active_scope(window, cx);
+                        self.refresh_mcp_auth_status(cx);
+                    }
+                    _ => {
+                        self.mcp_vault_status = loaded.status;
+                        self.mcp_error = Some(loaded.error.unwrap_or_else(|| {
+                            "Failed to unlock global vault: incorrect passphrase.".to_string()
+                        }));
+                        self.mcp_status_message = None;
+                    }
+                }
             }
         }
         cx.notify();
     }
 
+    pub fn unlock_mcp_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pass = self.mcp_vault_pass_input.read(cx).value().to_string();
+        self.unlock_active_vault_with_passphrase(pass, window, cx);
+    }
+
     pub fn save_mcp_encrypted_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.read_mcp_inputs_into_profile(cx);
+        self.read_mcp_inputs_into_active_profile(cx);
         let pass = self.mcp_vault_pass_input.read(cx).value().to_string();
         let confirm = self
             .mcp_vault_pass_confirm_input
@@ -306,7 +543,7 @@ impl ShipAppView {
             cx.notify();
             return;
         }
-        let creating_new = self.mcp_vault_status != VaultStatusKind::EncryptedUnlocked;
+        let creating_new = self.active_vault_status() != VaultStatusKind::EncryptedUnlocked;
         if (!confirm.is_empty() || creating_new) && pass != confirm {
             self.mcp_error = Some(
                 pick(
@@ -319,86 +556,208 @@ impl ShipAppView {
             cx.notify();
             return;
         }
-        match save_mcp_profile_encrypted(&self.mcp_profile, &pass) {
-            Ok(vp) => {
-                self.mcp_vault_status = VaultStatusKind::EncryptedUnlocked;
-                self.mcp_vault_path = Some(vp.clone());
-                self.mcp_vault_passphrase = Some(pass);
-                self.mcp_snippet_use_vault = true;
-                self.mcp_vault_pass_confirm_input
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.mcp_error = None;
-                self.mcp_status_message = Some(format!(
-                    "{} → {}",
-                    pick(
-                        self.ui_lang,
-                        "Saved AES-256-GCM encrypted vault (0600, plain config removed)",
-                        "Đã lưu Vault mã hóa AES-256-GCM (quyền 0600, đã xóa file thường)"
-                    ),
-                    vp.display()
-                ));
-                self.refresh_mcp_auth_status(cx);
+
+        match self.mcp_cred_scope {
+            McpCredScope::Project => {
+                let Some(path) = self.project_path.clone() else {
+                    self.mcp_error = Some(
+                        pick(
+                            self.ui_lang,
+                            "Save this project (.shipapp.json) first before storing a per-project encrypted key, or switch to Global Vault.",
+                            "Vui lòng lưu dự án (.shipapp.json) trước khi lưu khóa mã hóa riêng, hoặc chuyển sang Vault Toàn cục.",
+                        )
+                        .to_string(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                let label = if self.project.bundle_id.trim().is_empty() {
+                    self.project.app_name.clone()
+                } else {
+                    format!("{} ({})", self.project.app_name, self.project.bundle_id)
+                };
+                self.mcp_project_profile.project_label = Some(label);
+                self.mcp_project_profile.project_path = Some(path.display().to_string());
+                match save_project_mcp_profile_encrypted(&path, &self.mcp_project_profile, &pass) {
+                    Ok(vp) => {
+                        let key = project_vault_key_for_path(&path);
+                        self.mcp_project_passphrases.insert(key, pass);
+                        self.mcp_project_vault_status = VaultStatusKind::EncryptedUnlocked;
+                        self.mcp_project_vault_path = Some(vp.clone());
+                        self.mcp_has_project_vault = true;
+                        self.mcp_snippet_use_vault = true;
+                        self.mcp_vault_pass_confirm_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        self.mcp_error = None;
+                        let msg = format!(
+                            "{} → {}",
+                            pick(
+                                self.ui_lang,
+                                "Saved per-project AES-256-GCM vault (0600)",
+                                "Đã lưu Vault mã hóa riêng cho dự án (AES-256-GCM, 0600)"
+                            ),
+                            vp.display()
+                        );
+                        self.mcp_status_message = Some(msg.clone());
+                        window.push_notification(Notification::success(msg), cx);
+                        self.refresh_mcp_auth_status(cx);
+                    }
+                    Err(err) => {
+                        self.mcp_error = Some(err.to_string());
+                        self.mcp_status_message = None;
+                    }
+                }
             }
-            Err(err) => {
-                self.mcp_error = Some(err.to_string());
-                self.mcp_status_message = None;
+            McpCredScope::Global => {
+                match save_mcp_profile_encrypted(&self.mcp_profile, &pass) {
+                    Ok(vp) => {
+                        self.mcp_vault_status = VaultStatusKind::EncryptedUnlocked;
+                        self.mcp_vault_path = Some(vp.clone());
+                        self.mcp_vault_passphrase = Some(pass);
+                        self.mcp_snippet_use_vault = true;
+                        self.mcp_vault_pass_confirm_input
+                            .update(cx, |s, cx| s.set_value("", window, cx));
+                        self.mcp_error = None;
+                        let msg = format!(
+                            "{} → {}",
+                            pick(
+                                self.ui_lang,
+                                "Saved global AES-256-GCM vault (0600, plain config removed)",
+                                "Đã lưu Vault toàn cục AES-256-GCM (0600, đã xóa file thường)"
+                            ),
+                            vp.display()
+                        );
+                        self.mcp_status_message = Some(msg.clone());
+                        window.push_notification(Notification::success(msg), cx);
+                        self.refresh_mcp_auth_status(cx);
+                    }
+                    Err(err) => {
+                        self.mcp_error = Some(err.to_string());
+                        self.mcp_status_message = None;
+                    }
+                }
             }
         }
         cx.notify();
     }
 
     pub fn save_mcp_plain_paths(&mut self, cx: &mut Context<Self>) {
-        self.read_mcp_inputs_into_profile(cx);
-        match save_mcp_profile_plain_paths(&self.mcp_profile) {
-            Ok(pp) => {
-                if self.mcp_vault_path.as_ref().is_none_or(|v| !v.is_file()) {
-                    self.mcp_vault_status = VaultStatusKind::PlainPathsOnly;
+        self.read_mcp_inputs_into_active_profile(cx);
+        match self.mcp_cred_scope {
+            McpCredScope::Project => {
+                let Some(path) = self.project_path.clone() else {
+                    self.mcp_error = Some(
+                        pick(
+                            self.ui_lang,
+                            "Save this project first before saving per-project paths.",
+                            "Vui lòng lưu dự án trước khi lưu đường dẫn riêng cho dự án.",
+                        )
+                        .to_string(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                match save_project_mcp_profile_plain_paths(&path, &self.mcp_project_profile) {
+                    Ok(pp) => {
+                        if self
+                            .mcp_project_vault_path
+                            .as_ref()
+                            .is_none_or(|v| !v.is_file())
+                        {
+                            self.mcp_project_vault_status = VaultStatusKind::PlainPathsOnly;
+                        }
+                        self.mcp_has_project_vault = true;
+                        self.mcp_error = None;
+                        self.mcp_status_message = Some(format!(
+                            "{} → {}",
+                            pick(
+                                self.ui_lang,
+                                "Saved per-project non-secret paths (0600)",
+                                "Đã lưu đường dẫn riêng dự án (0600, không chứa private key)"
+                            ),
+                            pp.display()
+                        ));
+                        self.refresh_mcp_auth_status(cx);
+                    }
+                    Err(err) => {
+                        self.mcp_error = Some(err.to_string());
+                        self.mcp_status_message = None;
+                    }
                 }
-                self.mcp_error = None;
-                self.mcp_status_message = Some(format!(
-                    "{} → {}",
-                    pick(
-                        self.ui_lang,
-                        "Saved non-secret paths config (0600)",
-                        "Đã lưu file cấu hình đường dẫn (0600, không chứa private key)"
-                    ),
-                    pp.display()
-                ));
-                self.refresh_mcp_auth_status(cx);
             }
-            Err(err) => {
-                self.mcp_error = Some(err.to_string());
-                self.mcp_status_message = None;
-            }
+            McpCredScope::Global => match save_mcp_profile_plain_paths(&self.mcp_profile) {
+                Ok(pp) => {
+                    if self.mcp_vault_path.as_ref().is_none_or(|v| !v.is_file()) {
+                        self.mcp_vault_status = VaultStatusKind::PlainPathsOnly;
+                    }
+                    self.mcp_error = None;
+                    self.mcp_status_message = Some(format!(
+                        "{} → {}",
+                        pick(
+                            self.ui_lang,
+                            "Saved global non-secret paths config (0600)",
+                            "Đã lưu file cấu hình đường dẫn toàn cục (0600)"
+                        ),
+                        pp.display()
+                    ));
+                    self.refresh_mcp_auth_status(cx);
+                }
+                Err(err) => {
+                    self.mcp_error = Some(err.to_string());
+                    self.mcp_status_message = None;
+                }
+            },
         }
         cx.notify();
     }
 
     pub fn lock_and_wipe_mcp_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mcp_profile.scrub_secrets();
+        self.mcp_project_profile.scrub_secrets();
         if let Some(ref mut pass) = self.mcp_vault_passphrase {
             shipapp_mcp::vault::zeroize_string(pass);
         }
         self.mcp_vault_passphrase = None;
+        for pass in self.mcp_project_passphrases.values_mut() {
+            shipapp_mcp::vault::zeroize_string(pass);
+        }
+        self.mcp_project_passphrases.clear();
+
         self.mcp_vault_pass_input
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.mcp_vault_pass_confirm_input
             .update(cx, |s, cx| s.set_value("", window, cx));
         self.mcp_file_pass_input
             .update(cx, |s, cx| s.set_value("", window, cx));
+        self.mcp_quick_unlock_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
 
-        let loaded = load_mcp_profile(None);
-        self.mcp_profile = loaded.profile;
-        self.mcp_vault_status = loaded.status;
-        self.mcp_vault_path = loaded.vault_path;
-        self.sync_mcp_inputs_from_profile(window, cx);
+        let loaded_g = load_mcp_profile(None);
+        self.mcp_profile = loaded_g.profile;
+        self.mcp_vault_status = loaded_g.status;
+        self.mcp_vault_path = loaded_g.vault_path;
+
+        if let Some(ref path) = self.project_path {
+            let loaded_p = load_project_mcp_profile(path, None);
+            self.mcp_project_profile = loaded_p.profile;
+            self.mcp_project_vault_status = loaded_p.status;
+            self.mcp_project_vault_path = loaded_p.vault_path;
+            self.mcp_has_project_vault = loaded_p.status != VaultStatusKind::None;
+        } else {
+            self.mcp_project_profile = McpProfileConfig::default();
+            self.mcp_project_vault_status = VaultStatusKind::None;
+            self.mcp_project_vault_path = None;
+            self.mcp_has_project_vault = false;
+        }
+
+        self.sync_mcp_inputs_from_active_scope(window, cx);
         self.refresh_mcp_auth_status(cx);
         self.mcp_error = None;
         self.mcp_status_message = Some(
             pick(
                 self.ui_lang,
-                "Vault locked and all in-memory secrets/passphrases wiped.",
-                "Đã khóa Vault và xóa sạch mật khẩu/private key khỏi RAM.",
+                "All vaults locked and every in-memory key/passphrase zeroized.",
+                "Đã khóa tất cả Vault và xóa sạch mật khẩu/private key khỏi RAM.",
             )
             .to_string(),
         );
@@ -406,34 +765,73 @@ impl ShipAppView {
     }
 
     pub fn delete_mcp_vault_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match delete_saved_mcp_configs() {
-            Ok(()) => {
-                self.mcp_profile.scrub_secrets();
-                self.mcp_profile = McpProfileConfig::default();
-                if let Some(ref mut pass) = self.mcp_vault_passphrase {
-                    shipapp_mcp::vault::zeroize_string(pass);
+        match self.mcp_cred_scope {
+            McpCredScope::Project => {
+                let Some(path) = self.project_path.clone() else {
+                    self.mcp_error = Some(
+                        pick(
+                            self.ui_lang,
+                            "No saved project selected.",
+                            "Chưa có dự án đã lưu nào đang mở.",
+                        )
+                        .to_string(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                match delete_project_mcp_configs(&path) {
+                    Ok(()) => {
+                        self.mcp_project_profile.scrub_secrets();
+                        self.mcp_project_profile = McpProfileConfig::default();
+                        let key = project_vault_key_for_path(&path);
+                        if let Some(mut old) = self.mcp_project_passphrases.remove(&key) {
+                            shipapp_mcp::vault::zeroize_string(&mut old);
+                        }
+                        self.mcp_project_vault_status = VaultStatusKind::None;
+                        self.mcp_project_vault_path = None;
+                        self.mcp_has_project_vault = false;
+                        self.sync_mcp_inputs_from_active_scope(window, cx);
+                        self.refresh_mcp_auth_status(cx);
+                        self.mcp_error = None;
+                        self.mcp_status_message = Some(
+                            pick(
+                                self.ui_lang,
+                                "Deleted this project's dedicated vault (now inherits global defaults).",
+                                "Đã xóa Vault riêng của dự án (sẽ kế thừa khóa Global nếu có).",
+                            )
+                            .to_string(),
+                        );
+                    }
+                    Err(err) => self.mcp_error = Some(err.to_string()),
                 }
-                self.mcp_vault_passphrase = None;
-                self.mcp_vault_status = VaultStatusKind::None;
-                self.mcp_vault_pass_input
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.mcp_vault_pass_confirm_input
-                    .update(cx, |s, cx| s.set_value("", window, cx));
-                self.sync_mcp_inputs_from_profile(window, cx);
-                self.refresh_mcp_auth_status(cx);
-                self.mcp_error = None;
-                self.mcp_status_message = Some(
-                    pick(
-                        self.ui_lang,
-                        "Deleted saved MCP vault and local config files.",
-                        "Đã xóa file Vault mã hóa và cấu hình MCP cục bộ.",
-                    )
-                    .to_string(),
-                );
             }
-            Err(err) => {
-                self.mcp_error = Some(err.to_string());
-            }
+            McpCredScope::Global => match delete_saved_mcp_configs() {
+                Ok(()) => {
+                    self.mcp_profile.scrub_secrets();
+                    self.mcp_profile = McpProfileConfig::default();
+                    if let Some(ref mut pass) = self.mcp_vault_passphrase {
+                        shipapp_mcp::vault::zeroize_string(pass);
+                    }
+                    self.mcp_vault_passphrase = None;
+                    self.mcp_vault_status = VaultStatusKind::None;
+                    self.mcp_vault_pass_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    self.mcp_vault_pass_confirm_input
+                        .update(cx, |s, cx| s.set_value("", window, cx));
+                    self.sync_mcp_inputs_from_active_scope(window, cx);
+                    self.refresh_mcp_auth_status(cx);
+                    self.mcp_error = None;
+                    self.mcp_status_message = Some(
+                        pick(
+                            self.ui_lang,
+                            "Deleted global MCP vault and local config files.",
+                            "Đã xóa Vault toàn cục và cấu hình MCP cục bộ.",
+                        )
+                        .to_string(),
+                    );
+                }
+                Err(err) => self.mcp_error = Some(err.to_string()),
+            },
         }
         cx.notify();
     }
@@ -512,24 +910,32 @@ impl ShipAppView {
                                 Ok(sa.client_email)
                             }) {
                                 Ok(email) => {
-                                    if let Some(ref mut old) =
-                                        view.mcp_profile.google_play_service_account_json
+                                    let target = view.active_profile_mut();
+                                    if let Some(ref mut old) = target.google_play_service_account_json
                                     {
                                         shipapp_mcp::vault::zeroize_string(old);
                                     }
-                                    view.mcp_profile.google_play_service_account_json = Some(raw);
+                                    target.google_play_service_account_json = Some(raw);
+                                    let scope_lbl = match view.mcp_cred_scope {
+                                        McpCredScope::Project => {
+                                            pick(view.ui_lang, "project vault", "Vault dự án")
+                                        }
+                                        McpCredScope::Global => {
+                                            pick(view.ui_lang, "global vault", "Vault toàn cục")
+                                        }
+                                    };
                                     view.mcp_error = None;
                                     view.mcp_status_message = Some(format!(
-                                        "{} ({email}). {}",
+                                        "{} ({email} → {scope_lbl}). {}",
                                         pick(
                                             view.ui_lang,
-                                            "Verified & staged Google Play RSA key in memory",
-                                            "Đã xác thực & nạp khóa RSA Google Play vào bộ nhớ"
+                                            "Verified & staged Google Play RSA key",
+                                            "Đã xác thực & nạp khóa RSA Google Play"
                                         ),
                                         pick(
                                             view.ui_lang,
-                                            "Click 'Save Encrypted Vault' to encrypt it on disk.",
-                                            "Nhấn 'Lưu Vault mã hóa' để mã hóa AES-256-GCM xuống ổ cứng."
+                                            "Click 'Save Encrypted' to encrypt AES-256-GCM on disk.",
+                                            "Nhấn 'Lưu Vault mã hóa' để mã hóa xuống ổ cứng."
                                         )
                                     ));
                                     view.refresh_mcp_auth_status(cx);
@@ -553,10 +959,11 @@ impl ShipAppView {
     }
 
     pub fn clear_embedded_google_play_key(&mut self, cx: &mut Context<Self>) {
-        if let Some(ref mut s) = self.mcp_profile.google_play_service_account_json {
+        let target = self.active_profile_mut();
+        if let Some(ref mut s) = target.google_play_service_account_json {
             shipapp_mcp::vault::zeroize_string(s);
         }
-        self.mcp_profile.google_play_service_account_json = None;
+        target.google_play_service_account_json = None;
         self.refresh_mcp_auth_status(cx);
         self.mcp_status_message = Some(
             pick(
@@ -639,18 +1046,17 @@ impl ShipAppView {
                             }) {
                                 Ok(pem) => {
                                     shipapp_mcp::vault::zeroize_string(&mut raw);
-                                    if let Some(ref mut old) =
-                                        view.mcp_profile.apple_private_key_pem
-                                    {
+                                    let target = view.active_profile_mut();
+                                    if let Some(ref mut old) = target.apple_private_key_pem {
                                         shipapp_mcp::vault::zeroize_string(old);
                                     }
-                                    view.mcp_profile.apple_private_key_pem = Some(pem);
+                                    target.apple_private_key_pem = Some(pem);
                                     view.mcp_error = None;
                                     view.mcp_status_message = Some(
                                         pick(
                                             view.ui_lang,
-                                            "Verified & staged Apple P-256 key in memory. Click 'Save Encrypted Vault' to encrypt it on disk.",
-                                            "Đã xác thực & nạp khóa Apple P-256 vào bộ nhớ. Nhấn 'Lưu Vault mã hóa' để mã hóa AES-256-GCM xuống ổ cứng.",
+                                            "Verified & staged Apple P-256 key in memory. Click 'Save Encrypted' to encrypt AES-256-GCM on disk.",
+                                            "Đã xác thực & nạp khóa Apple P-256 vào bộ nhớ. Nhấn 'Lưu Vault mã hóa' để mã hóa xuống ổ cứng.",
                                         )
                                         .to_string(),
                                     );
@@ -675,10 +1081,11 @@ impl ShipAppView {
     }
 
     pub fn clear_embedded_apple_key(&mut self, cx: &mut Context<Self>) {
-        if let Some(ref mut s) = self.mcp_profile.apple_private_key_pem {
+        let target = self.active_profile_mut();
+        if let Some(ref mut s) = target.apple_private_key_pem {
             shipapp_mcp::vault::zeroize_string(s);
         }
-        self.mcp_profile.apple_private_key_pem = None;
+        target.apple_private_key_pem = None;
         self.refresh_mcp_auth_status(cx);
         self.mcp_status_message = Some(
             pick(
@@ -879,429 +1286,10 @@ impl ShipAppView {
         ));
         cx.notify();
     }
-
-    pub fn sync_mcp_listing_inputs(&mut self, window: &mut Window, cx: &mut App) {
-        let prev = self.syncing_inputs;
-        self.syncing_inputs = true;
-        let loc = self.project.active_locale.clone();
-        let listing = self
-            .project
-            .store_listings
-            .get(&loc)
-            .cloned()
-            .unwrap_or_default();
-
-        self.mcp_play_title_input
-            .update(cx, |s, cx| s.set_value(listing.play_title, window, cx));
-        self.mcp_play_short_desc_input.update(cx, |s, cx| {
-            s.set_value(listing.play_short_description, window, cx)
-        });
-        self.mcp_play_full_desc_input.update(cx, |s, cx| {
-            s.set_value(listing.play_full_description, window, cx)
-        });
-        self.mcp_apple_name_input
-            .update(cx, |s, cx| s.set_value(listing.app_store_name, window, cx));
-        self.mcp_apple_subtitle_input.update(cx, |s, cx| {
-            s.set_value(listing.app_store_subtitle, window, cx)
-        });
-        self.mcp_apple_keywords_input.update(cx, |s, cx| {
-            s.set_value(listing.app_store_keywords, window, cx)
-        });
-        self.mcp_apple_promo_input.update(cx, |s, cx| {
-            s.set_value(listing.app_store_promotional_text, window, cx)
-        });
-        self.mcp_apple_desc_input.update(cx, |s, cx| {
-            s.set_value(listing.app_store_description, window, cx)
-        });
-        self.mcp_apple_whats_new_input.update(cx, |s, cx| {
-            s.set_value(listing.app_store_whats_new, window, cx)
-        });
-
-        self.syncing_inputs = prev;
-    }
-
-    pub fn mirror_play_to_apple_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.record_undo_coalesced("mirror_play_to_apple");
-        let loc = self.project.active_locale.clone();
-        let entry = self.project.store_listings.entry(loc.clone()).or_default();
-        if !entry.play_title.trim().is_empty() {
-            entry.app_store_name = truncate_chars(&entry.play_title, 30);
-        }
-        if !entry.play_short_description.trim().is_empty() {
-            entry.app_store_subtitle = truncate_chars(&entry.play_short_description, 30);
-            entry.app_store_promotional_text = truncate_chars(&entry.play_short_description, 170);
-        }
-        if !entry.play_full_description.trim().is_empty() {
-            entry.app_store_description = truncate_chars(&entry.play_full_description, 4000);
-        }
-        self.mark_dirty(cx);
-        self.sync_mcp_listing_inputs(window, cx);
-        self.mcp_error = None;
-        self.mcp_status_message = Some(format!(
-            "{} ({loc})",
-            pick(
-                self.ui_lang,
-                "Copied Google Play listing fields → Apple App Store (auto-fit limits)",
-                "Đã sao chép nội dung Google Play → Apple App Store (tự cắt theo giới hạn ký tự)",
-            )
-        ));
-        cx.notify();
-    }
-
-    pub fn mirror_apple_to_play_listing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.record_undo_coalesced("mirror_apple_to_play");
-        let loc = self.project.active_locale.clone();
-        let entry = self.project.store_listings.entry(loc.clone()).or_default();
-        if !entry.app_store_name.trim().is_empty() {
-            entry.play_title = truncate_chars(&entry.app_store_name, 30);
-        }
-        let short_src = if !entry.app_store_subtitle.trim().is_empty() {
-            entry.app_store_subtitle.as_str()
-        } else {
-            entry.app_store_promotional_text.as_str()
-        };
-        if !short_src.trim().is_empty() {
-            entry.play_short_description = truncate_chars(short_src, 80);
-        }
-        if !entry.app_store_description.trim().is_empty() {
-            entry.play_full_description = truncate_chars(&entry.app_store_description, 4000);
-        }
-        self.mark_dirty(cx);
-        self.sync_mcp_listing_inputs(window, cx);
-        self.mcp_error = None;
-        self.mcp_status_message = Some(format!(
-            "{} ({loc})",
-            pick(
-                self.ui_lang,
-                "Copied Apple App Store listing fields → Google Play (auto-fit limits)",
-                "Đã sao chép nội dung Apple App Store → Google Play (tự cắt theo giới hạn ký tự)",
-            )
-        ));
-        cx.notify();
-    }
-
-    fn effective_store_config_for_sync(&mut self, cx: &mut Context<Self>) -> StoreConfig {
-        self.read_mcp_inputs_into_profile(cx);
-        let pass = self.effective_file_passphrase(cx);
-        let mut cfg = StoreConfig::from_profile(&self.mcp_profile, pass, self.mcp_vault_status);
-        let env_cfg = StoreConfig::from_env();
-        if cfg.google_play.service_account_path.is_none()
-            && cfg.google_play.service_account_json.is_none()
-            && cfg.google_play.access_token.is_none()
-        {
-            cfg.google_play.service_account_path = env_cfg.google_play.service_account_path;
-            cfg.google_play.service_account_json = env_cfg.google_play.service_account_json;
-            cfg.google_play.access_token = env_cfg.google_play.access_token;
-        }
-        if cfg.google_play.default_package_name.is_none() {
-            cfg.google_play.default_package_name = env_cfg.google_play.default_package_name;
-        }
-        if cfg.app_store.issuer_id.is_none() {
-            cfg.app_store.issuer_id = env_cfg.app_store.issuer_id;
-        }
-        if cfg.app_store.key_id.is_none() {
-            cfg.app_store.key_id = env_cfg.app_store.key_id;
-        }
-        if cfg.app_store.private_key_path.is_none() && cfg.app_store.private_key_pem.is_none() {
-            cfg.app_store.private_key_path = env_cfg.app_store.private_key_path;
-            cfg.app_store.private_key_pem = env_cfg.app_store.private_key_pem;
-        }
-        if cfg.app_store.default_app_id.is_none() {
-            cfg.app_store.default_app_id = env_cfg.app_store.default_app_id;
-        }
-        cfg
-    }
-
-    pub fn fetch_mcp_apple_versions(&mut self, cx: &mut Context<Self>) {
-        if self.mcp_sync_busy {
-            return;
-        }
-        let cfg = self.effective_store_config_for_sync(cx);
-        let app_id = cfg.app_store.default_app_id.clone();
-        self.mcp_sync_busy = true;
-        self.mcp_sync_busy_label = pick(
-            self.ui_lang,
-            "Fetching App Store versions…",
-            "Đang tải danh sách phiên bản App Store…",
-        )
-        .to_string();
-        self.mcp_error = None;
-        cx.notify();
-
-        let task = cx.background_executor().spawn(async move {
-            shipapp_mcp::fetch_app_store_versions_blocking(cfg, app_id)
-        });
-        cx.spawn(async move |this, cx| {
-            let res = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.mcp_sync_busy = false;
-                view.mcp_sync_busy_label.clear();
-                match res {
-                    Ok(versions) => {
-                        let count = versions.len();
-                        let editable_hint = versions
-                            .iter()
-                            .find(|v| v.editable)
-                            .map(|v| format!(" — editable: {} ({})", v.version_string, v.id))
-                            .unwrap_or_default();
-                        view.mcp_apple_versions = versions;
-                        view.mcp_error = None;
-                        view.mcp_status_message = Some(format!(
-                            "{} {count}{editable_hint}",
-                            pick(
-                                view.ui_lang,
-                                "Loaded App Store versions:",
-                                "Đã tải số phiên bản App Store:",
-                            )
-                        ));
-                    }
-                    Err(err) => {
-                        view.mcp_error = Some(err.to_string());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn pull_mcp_store_listings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mcp_sync_busy {
-            return;
-        }
-        let cfg = self.effective_store_config_for_sync(cx);
-        let pkg = cfg
-            .google_play
-            .default_package_name
-            .clone()
-            .or_else(|| opt_non_empty(self.project.bundle_id.clone()));
-        let app_id = cfg.app_store.default_app_id.clone();
-        let version_id = opt_non_empty(self.mcp_sync_version_id_input.read(cx).value().to_string());
-        let platforms = vec![sync_platform_code(self.mcp_sync_platform).to_string()];
-
-        self.mcp_sync_busy = true;
-        self.mcp_sync_busy_label = pick(
-            self.ui_lang,
-            "Pulling live store listings…",
-            "Đang kéo nội dung hiện có từ Store…",
-        )
-        .to_string();
-        self.mcp_error = None;
-        cx.notify();
-
-        let win_handle = window.window_handle();
-        let task = cx.background_executor().spawn(async move {
-            shipapp_mcp::pull_store_listings_blocking(cfg, pkg, app_id, version_id, platforms)
-        });
-        cx.spawn(async move |this, cx| {
-            let res = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.mcp_sync_busy = false;
-                view.mcp_sync_busy_label.clear();
-                match res {
-                    Ok(pulled) => {
-                        let summary_str = serde_json::to_string_pretty(&pulled.summary)
-                            .unwrap_or_else(|_| "{}".to_string());
-                        view.mcp_sync_last_report = Some(summary_str);
-                        if !pulled.listings.is_empty() {
-                            view.record_undo_coalesced("pull_store_listings");
-                            let mut merged_count = 0usize;
-                            for (loc, remote) in pulled.listings {
-                                if !view.project.locales.iter().any(|l| l.code == loc) {
-                                    let name = find_store_locale(&loc)
-                                        .map(|l| l.english_name.to_string())
-                                        .unwrap_or_else(|| loc.clone());
-                                    view.project.locales.push(LocaleEntry {
-                                        code: loc.clone(),
-                                        name,
-                                    });
-                                }
-                                let entry = view.project.store_listings.entry(loc).or_default();
-                                if !remote.play_title.is_empty() {
-                                    entry.play_title = remote.play_title;
-                                }
-                                if !remote.play_short_description.is_empty() {
-                                    entry.play_short_description = remote.play_short_description;
-                                }
-                                if !remote.play_full_description.is_empty() {
-                                    entry.play_full_description = remote.play_full_description;
-                                }
-                                if !remote.app_store_name.is_empty() {
-                                    entry.app_store_name = remote.app_store_name;
-                                }
-                                if !remote.app_store_subtitle.is_empty() {
-                                    entry.app_store_subtitle = remote.app_store_subtitle;
-                                }
-                                if !remote.app_store_keywords.is_empty() {
-                                    entry.app_store_keywords = remote.app_store_keywords;
-                                }
-                                if !remote.app_store_promotional_text.is_empty() {
-                                    entry.app_store_promotional_text =
-                                        remote.app_store_promotional_text;
-                                }
-                                if !remote.app_store_description.is_empty() {
-                                    entry.app_store_description = remote.app_store_description;
-                                }
-                                if !remote.app_store_whats_new.is_empty() {
-                                    entry.app_store_whats_new = remote.app_store_whats_new;
-                                }
-                                merged_count += 1;
-                            }
-                            view.mark_dirty(cx);
-                            let _ = win_handle.update(cx, |_, window, cx| {
-                                view.sync_mcp_listing_inputs(window, cx);
-                            });
-                            view.mcp_status_message = Some(format!(
-                                "{} {merged_count} {}",
-                                pick(view.ui_lang, "Pulled & merged", "Đã kéo & gộp"),
-                                pick(view.ui_lang, "locale(s) from store(s).", "ngôn ngữ từ Store.")
-                            ));
-                        }
-                        if let Some(errs) = pulled.summary.get("errors").and_then(|v| v.as_array())
-                            && !errs.is_empty()
-                        {
-                            let msg = errs
-                                .iter()
-                                .filter_map(|v| v.as_str())
-                                .collect::<Vec<_>>()
-                                .join(" | ");
-                            view.mcp_error = Some(msg);
-                        } else {
-                            view.mcp_error = None;
-                        }
-                    }
-                    Err(err) => {
-                        view.mcp_error = Some(err.to_string());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub fn run_mcp_store_sync(&mut self, dry_run: bool, cx: &mut Context<Self>) {
-        if self.mcp_sync_busy {
-            return;
-        }
-        let cfg = self.effective_store_config_for_sync(cx);
-        let project = self.project.clone();
-        let assets_base_dir = self.project_dir();
-        let project_label = self
-            .project_path
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| format!("{} (unsaved)", self.project.app_name));
-        let pkg = cfg
-            .google_play
-            .default_package_name
-            .clone()
-            .or_else(|| opt_non_empty(self.project.bundle_id.clone()));
-        let app_id = cfg.app_store.default_app_id.clone();
-        let version_id = opt_non_empty(self.mcp_sync_version_id_input.read(cx).value().to_string());
-        let locales = if self.mcp_sync_all_locales {
-            None
-        } else {
-            Some(vec![self.project.active_locale.clone()])
-        };
-        let opts = SyncBothStoresOptions {
-            platforms: vec![sync_platform_code(self.mcp_sync_platform).to_string()],
-            locales,
-            package_name: pkg,
-            app_id,
-            app_info_id: None,
-            version_id,
-            targets: None,
-            include_metadata: self.mcp_sync_include_metadata,
-            include_screenshots: self.mcp_sync_include_screenshots,
-            include_feature_graphic: self.mcp_sync_include_feature_graphic,
-            include_icon: self.mcp_sync_include_icon,
-            replace_existing: self.mcp_sync_replace_existing,
-            commit_google_play: self.mcp_sync_commit_play,
-            dry_run,
-            skip_validation: false,
-        };
-
-        self.mcp_sync_busy = true;
-        self.mcp_sync_busy_label = if dry_run {
-            pick(
-                self.ui_lang,
-                "Building dry-run sync plan (exporting Fastlane assets)…",
-                "Đang tạo kế hoạch dry-run (xuất asset Fastlane)…",
-            )
-            .to_string()
-        } else {
-            pick(
-                self.ui_lang,
-                "Syncing metadata & images to selected store(s)…",
-                "Đang đồng bộ nội dung & hình ảnh lên Store…",
-            )
-            .to_string()
-        };
-        self.mcp_error = None;
-        cx.notify();
-
-        let task = cx.background_executor().spawn(async move {
-            shipapp_mcp::sync_project_to_stores_blocking(
-                cfg,
-                project,
-                assets_base_dir,
-                project_label,
-                &opts,
-            )
-        });
-        cx.spawn(async move |this, cx| {
-            let res = task.await;
-            let _ = this.update(cx, |view, cx| {
-                view.mcp_sync_busy = false;
-                view.mcp_sync_busy_label.clear();
-                match res {
-                    Ok(val) => {
-                        let ok = val.get("all_succeeded").and_then(|v| v.as_bool()) == Some(true);
-                        let report =
-                            serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".to_string());
-                        view.mcp_sync_last_report = Some(report);
-                        if ok {
-                            view.mcp_error = None;
-                            view.mcp_status_message = Some(if dry_run {
-                                pick(
-                                    view.ui_lang,
-                                    "Dry-run preview ready! Review metadata & upload plan below before live sync.",
-                                    "Đã tạo bản xem trước dry-run! Hãy kiểm tra kế hoạch bên dưới trước khi đồng bộ live.",
-                                )
-                                .to_string()
-                            } else {
-                                pick(
-                                    view.ui_lang,
-                                    "Live store sync completed! Review the store report below.",
-                                    "Đồng bộ live lên Store hoàn tất! Xem báo cáo chi tiết bên dưới.",
-                                )
-                                .to_string()
-                            });
-                        } else {
-                            view.mcp_error = Some(
-                                pick(
-                                    view.ui_lang,
-                                    "One or more store targets reported an error. Check the report JSON below.",
-                                    "Có lỗi trên ít nhất một Store. Hãy xem chi tiết trong báo cáo JSON bên dưới.",
-                                )
-                                .to_string(),
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        view.mcp_error = Some(err.to_string());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
 }
 
 // ---------------------------------------------------------------------------
-// Main Render Entry
+// Main Render Entry (MCP Configuration & Security ONLY)
 // ---------------------------------------------------------------------------
 pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl IntoElement {
     let t = cx.theme();
@@ -1313,7 +1301,9 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
     let bg_col = t.background;
     let sec_bg = t.secondary;
 
-    let vault_status = view.mcp_vault_status;
+    let is_proj_scope = view.mcp_cred_scope == McpCredScope::Project;
+    let active_prof = view.active_profile();
+    let vault_status = view.active_vault_status();
     let (v_bg, v_fg) = vault_badge_style(vault_status);
     let vault_status_label = match vault_status {
         VaultStatusKind::EncryptedUnlocked => pick(lang, "UNLOCKED (AES-256)", "ĐÃ MỞ KHÓA"),
@@ -1329,8 +1319,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
 
     let gp_ok = view.mcp_auth_snapshot["google_play"]["key_valid"] == true;
     let gp_enc = view.mcp_auth_snapshot["google_play"]["key_file_encrypted"] == true;
-    let gp_embedded = view
-        .mcp_profile
+    let gp_embedded = active_prof
         .google_play_service_account_json
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
@@ -1343,8 +1332,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
 
     let apple_ok = view.mcp_auth_snapshot["app_store_connect"]["key_valid"] == true;
     let apple_enc = view.mcp_auth_snapshot["app_store_connect"]["key_file_encrypted"] == true;
-    let apple_embedded = view
-        .mcp_profile
+    let apple_embedded = active_prof
         .apple_private_key_pem
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
@@ -1357,15 +1345,57 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
 
     let ai_ready = view.ai_config.is_ready();
 
-    let vault_path_txt = view
-        .mcp_vault_path
-        .clone()
-        .or_else(mcp_vault_path)
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "~/.config/shipapp/mcp_vault.enc".to_string());
-    let plain_path_txt = mcp_plain_config_path()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|| "~/.config/shipapp/mcp_config.json".to_string());
+    let proj_saved = view.project_path.is_some();
+    let proj_vault_count = view
+        .workspace
+        .projects
+        .iter()
+        .filter(|r| has_project_encrypted_vault(&r.path))
+        .count();
+
+    let effective_scope_code = view.mcp_auth_snapshot["vault"]["scope"]
+        .as_str()
+        .unwrap_or("none");
+    let effective_scope_badge = match effective_scope_code {
+        "project_vault" => pick(lang, "PROJECT KEY", "KHÓA DỰ ÁN"),
+        "project_plain" => pick(lang, "PROJECT PATHS", "PATH DỰ ÁN"),
+        "global_vault" => pick(lang, "GLOBAL KEY", "KHÓA GLOBAL"),
+        "global_plain" => pick(lang, "GLOBAL PATHS", "PATH GLOBAL"),
+        "env" => "ENV",
+        _ => pick(lang, "NO KEY", "CHƯA CÓ KHÓA"),
+    };
+
+    let active_vault_path_txt = if is_proj_scope {
+        view.mcp_project_vault_path
+            .clone()
+            .or_else(|| view.project_path.as_deref().and_then(mcp_project_vault_path))
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| {
+                pick(
+                    lang,
+                    "(save project first to assign a vault path)",
+                    "(lưu dự án trước để cấp đường dẫn Vault riêng)",
+                )
+                .to_string()
+            })
+    } else {
+        view.mcp_vault_path
+            .clone()
+            .or_else(mcp_vault_path)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "~/.config/shipapp/mcp_vault.enc".to_string())
+    };
+    let active_plain_path_txt = if is_proj_scope {
+        view.project_path
+            .as_deref()
+            .and_then(mcp_project_plain_config_path)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "—".to_string())
+    } else {
+        mcp_plain_config_path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "~/.config/shipapp/mcp_config.json".to_string())
+    };
 
     let selected_file_info = view.mcp_encrypt_source_path.as_ref().map(|p| {
         let is_enc = std::fs::read(p).is_ok_and(|b| is_encrypted_envelope_bytes(&b));
@@ -1380,18 +1410,24 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         view.mcp_selected_client,
         &view.mcp_binary_cmd,
         &view.mcp_binary_args,
-        &view.mcp_profile,
+        active_prof,
         view.mcp_snippet_use_vault,
     );
     let snippet_copy = snippet.clone();
-    let check_auth_cmd = if view.mcp_binary_args.is_empty() {
-        format!("\"{}\" --check-auth", view.mcp_binary_cmd)
+    let project_flag = if view.mcp_has_project_vault
+        && let Some(ref pp) = view.project_path
+    {
+        format!(" --project \"{}\"", pp.display())
     } else {
-        format!("\"{}\" mcp check-auth", view.mcp_binary_cmd)
+        String::new()
+    };
+    let check_auth_cmd = if view.mcp_binary_args.is_empty() {
+        format!("\"{}\" --check-auth{project_flag}", view.mcp_binary_cmd)
+    } else {
+        format!("\"{}\" mcp check-auth{project_flag}", view.mcp_binary_cmd)
     };
     let check_auth_cmd_copy = check_auth_cmd.clone();
 
-    // Pre-collect client chips so `cx` is not borrowed across subsequent `cx.listener(...)` calls.
     let client_chips = McpClientKind::ALL
         .iter()
         .map(|&kind| {
@@ -1411,7 +1447,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         .collect::<Vec<_>>();
 
     // ------------------------------------------------------------------
-    // Left Column: Encrypted Vault & File Encryptor
+    // Left Column: Credential Scope, Encrypted Vault & File Encryptor
     // ------------------------------------------------------------------
     let left_col = div()
         .id("mcp-left-panel")
@@ -1426,6 +1462,114 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         .flex()
         .flex_col()
         .gap_3()
+        // Credential Scope Card (Per-Project vs Global)
+        .child(
+            section_card(cx)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(section_header(
+                            "icons/folders.svg",
+                            pick(
+                                lang,
+                                "Credential Scope (Per-App Keys)",
+                                "Phạm vi lưu khóa mã hóa",
+                            ),
+                            cx,
+                        ))
+                        .child(badge_tag(
+                            format!(
+                                "{proj_vault_count} {}",
+                                pick(lang, "app keys", "app có key riêng")
+                            ),
+                            rgba(0x10b98120).into(),
+                            rgb(0x34d399).into(),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1p5()
+                        .child(
+                            div().flex_1().child(
+                                pill_chip(
+                                    "mcp-scope-proj",
+                                    pick(lang, "This Project", "Khóa riêng dự án"),
+                                    is_proj_scope,
+                                    dark,
+                                    cx,
+                                )
+                                .w_full()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.switch_mcp_cred_scope(McpCredScope::Project, window, cx);
+                                })),
+                            ),
+                        )
+                        .child(
+                            div().flex_1().child(
+                                pill_chip(
+                                    "mcp-scope-global",
+                                    pick(lang, "Global Default", "Khóa Toàn cục"),
+                                    !is_proj_scope,
+                                    dark,
+                                    cx,
+                                )
+                                .w_full()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.switch_mcp_cred_scope(McpCredScope::Global, window, cx);
+                                })),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .text_color(muted_fg)
+                        .child(if is_proj_scope {
+                            if proj_saved {
+                                format!(
+                                    "{}: {} ({})",
+                                    pick(lang, "Active app", "Ứng dụng"),
+                                    view.project.app_name,
+                                    if view.mcp_has_project_vault {
+                                        pick(lang, "dedicated encrypted vault", "đang dùng Vault riêng")
+                                    } else {
+                                        pick(lang, "inherits Global until saved", "đang kế thừa Global cho tới khi lưu")
+                                    }
+                                )
+                            } else {
+                                pick(
+                                    lang,
+                                    "Unsaved project. Save the .shipapp.json file first to isolate keys for this app.",
+                                    "Dự án chưa được lưu. Hãy lưu file .shipapp.json trước để tách khóa riêng cho ứng dụng này.",
+                                )
+                                .to_string()
+                            }
+                        } else {
+                            pick(
+                                lang,
+                                "Default encrypted vault shared by projects that do not define their own key.",
+                                "Vault mã hóa mặc định dùng chung cho các dự án chưa tạo khóa riêng.",
+                            )
+                            .to_string()
+                        }),
+                )
+                .when(is_proj_scope && !proj_saved, |c| {
+                    c.child(
+                        Button::new("btn-mcp-save-project-first")
+                            .outline()
+                            .small()
+                            .w_full()
+                            .label(pick(lang, "Save Project First (⌘/Ctrl+S)", "Lưu dự án ngay"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.action_save_project(window, cx);
+                            })),
+                    )
+                }),
+        )
         // Vault Card
         .child(
             section_card(cx)
@@ -1441,7 +1585,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                             } else {
                                 "icons/lock.svg"
                             },
-                            pick(lang, "Encrypted Credential Vault", "Vault mã hóa bảo mật"),
+                            if is_proj_scope {
+                                pick(lang, "Project Encrypted Vault", "Vault mã hóa của dự án")
+                            } else {
+                                pick(lang, "Global Encrypted Vault", "Vault mã hóa toàn cục")
+                            },
                             cx,
                         ))
                         .child(badge_tag(vault_status_label, v_bg, v_fg)),
@@ -1503,7 +1651,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                     .primary()
                                     .small()
                                     .w_full()
-                                    .label(pick(lang, "Save Encrypted", "Lưu Vault mã hóa"))
+                                    .label(if is_proj_scope {
+                                        pick(lang, "Save Project Key", "Lưu khóa dự án")
+                                    } else {
+                                        pick(lang, "Save Global Vault", "Lưu Vault Global")
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.save_mcp_encrypted_vault(window, cx);
                                     })),
@@ -1556,7 +1708,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                         .outline()
                         .small()
                         .w_full()
-                        .label(pick(lang, "Delete Saved Vault / Config", "Xóa Vault đã lưu"))
+                        .label(if is_proj_scope {
+                            pick(lang, "Delete Project Vault", "Xóa Vault riêng dự án")
+                        } else {
+                            pick(lang, "Delete Global Vault", "Xóa Vault toàn cục")
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.delete_mcp_vault_files(window, cx);
                         })),
@@ -1566,11 +1722,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                         .text_size(px(10.0))
                         .text_color(muted_fg)
                         .child(format!(
-                            "Vault: {vault_path_txt}\nPaths: {plain_path_txt}\n{}",
+                            "Vault: {active_vault_path_txt}\nPaths: {active_plain_path_txt}\n{}",
                             pick(
                                 lang,
-                                "Embedded private keys are strictly refused in plain config and wiped when locked.",
-                                "Private key nhúng bị từ chối lưu dạng thường và tự động xóa khỏi RAM khi khóa.",
+                                "Keys are NEVER saved inside .shipapp.json. Embedded keys are zeroized when locked.",
+                                "Khóa KHÔNG BAO GIỜ lưu trong .shipapp.json. Private key tự động xóa khỏi RAM khi khóa.",
                             )
                         )),
                 ),
@@ -1693,6 +1849,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
 
     // ------------------------------------------------------------------
     // Right Column: Header, Store Credentials, Diagnostics, Client Snippets
+    // (Publish & Store Sync moved to Export & Validate → Publish via MCP)
     // ------------------------------------------------------------------
     let right_col = div()
         .id("mcp-right-panel")
@@ -1732,14 +1889,19 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                         .text_color(fg_col)
                                         .child(pick(
                                             lang,
-                                            "MCP Server & Store Security",
-                                            "Cấu hình MCP & Bảo mật khóa Store",
+                                            "MCP Configuration & Key Security",
+                                            "Cấu hình MCP & Bảo mật khóa",
                                         )),
                                 )
                                 .child(badge_tag(
                                     "51 Tools",
                                     accent_violet_soft(dark),
                                     accent_violet_text(dark),
+                                ))
+                                .child(badge_tag(
+                                    effective_scope_badge,
+                                    rgba(0x3b82f624).into(),
+                                    rgb(0x60a5fa).into(),
                                 ))
                                 .child(badge_tag(
                                     if gp_ok { "PLAY OK" } else { "PLAY --" },
@@ -1787,29 +1949,47 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                 .text_color(muted_fg)
                                 .child(pick(
                                     lang,
-                                    "Configure Google Play Console & Apple App Store Connect with AES-256-GCM encrypted storage and 1-click IDE configs.",
-                                    "Cấu hình Google Play Console & Apple App Store Connect với mã hóa AES-256-GCM và tạo config MCP 1 chạm cho các AI client.",
+                                    "Configure encrypted Google Play & Apple keys per app or globally. Publishing & live MCP process logs live under Export → Publish via MCP.",
+                                    "Cấu hình khóa Google Play & Apple mã hóa riêng cho từng dự án hoặc toàn cục. Chức năng publish và theo dõi log/hành trình MCP nằm ở tab Xuất & Kiểm tra → Publish bằng MCP.",
                                 )),
                         ),
                 )
                 .child(
-                    Button::new("btn-mcp-verify-auth")
-                        .primary()
-                        .small()
-                        .label(pick(lang, "Verify Auth", "Kiểm tra Auth"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.refresh_mcp_auth_status(cx);
-                            this.mcp_error = None;
-                            this.mcp_status_message = Some(
-                                pick(
-                                    this.ui_lang,
-                                    "Refreshed credential & vault diagnostics (zero secrets exposed).",
-                                    "Đã kiểm tra lại khóa xác thực và trạng thái Vault (không lộ secret).",
-                                )
-                                .to_string(),
-                            );
-                            cx.notify();
-                        })),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("btn-mcp-goto-publish")
+                                .outline()
+                                .small()
+                                .label(pick(lang, "Publish via MCP →", "Publish bằng MCP →"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_tab = ActiveTab::Export;
+                                    this.export_sub_tab = ExportSubTab::PublishMcp;
+                                    this.refresh_mcp_auth_status(cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("btn-mcp-verify-auth")
+                                .primary()
+                                .small()
+                                .label(pick(lang, "Verify Auth", "Kiểm tra Auth"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.refresh_mcp_auth_status(cx);
+                                    this.mcp_error = None;
+                                    this.mcp_status_message = Some(
+                                        pick(
+                                            this.ui_lang,
+                                            "Refreshed credential & vault diagnostics (zero secrets exposed).",
+                                            "Đã kiểm tra lại khóa xác thực và trạng thái Vault (không lộ secret).",
+                                        )
+                                        .to_string(),
+                                    );
+                                    cx.notify();
+                                })),
+                        ),
                 ),
         )
         // Error / Status banners
@@ -1858,55 +2038,25 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                     ),
             )
         })
-        // Sub-tab switcher: Store Listing & Dual-Store Sync vs Credentials & Clients
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .pb_1()
-                .border_b_1()
-                .border_color(border_col)
-                .child(
-                    pill_chip(
-                        "mcp-subtab-sync",
-                        pick(
-                            lang,
-                            "Sync & Update Stores",
-                            "Đồng bộ & Cập nhật Store",
-                        ),
-                        view.mcp_sub_tab == McpSubTab::StoreSync,
-                        dark,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mcp_sub_tab = McpSubTab::StoreSync;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    pill_chip(
-                        "mcp-subtab-creds",
-                        pick(
-                            lang,
-                            "Credentials & Clients",
-                            "Khóa xác thực & Clients",
-                        ),
-                        view.mcp_sub_tab == McpSubTab::Credentials,
-                        dark,
-                        cx,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.mcp_sub_tab = McpSubTab::Credentials;
-                        cx.notify();
-                    })),
-                ),
-        )
-        .when(view.mcp_sub_tab == McpSubTab::StoreSync, |d| {
-            d.child(render_store_sync_panel(view, cx))
+        // Scope inheritance notice
+        .when(is_proj_scope && !view.mcp_has_project_vault, |d| {
+            d.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(rgba(0x3b82f644))
+                    .bg(rgba(0x3b82f614))
+                    .text_xs()
+                    .text_color(rgb(0x93c5fd))
+                    .child(pick(
+                        lang,
+                        "This project does not have a dedicated encrypted vault yet. It currently inherits Global Default keys. Enter this app's keys below and click 'Save Project Key' to isolate & encrypt them.",
+                        "Dự án này chưa có Vault mã hóa riêng nên hiện đang kế thừa khóa Global Default. Nhập khóa riêng của ứng dụng bên dưới và nhấn 'Lưu khóa dự án' để tách biệt & mã hóa AES-256-GCM.",
+                    )),
+            )
         })
-        .when(view.mcp_sub_tab == McpSubTab::Credentials, |d| {
-            d
         // Row 1: Google Play & Apple App Store Connect cards
         .child(
             div()
@@ -2007,7 +2157,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                             Button::new("btn-mcp-gp-clear-emb")
                                                 .outline()
                                                 .xsmall()
-                                                .label(pick(lang, "Remove Vault Copy", "Gỡ khỏi Vault"))
+                                                .label(pick(
+                                                    lang,
+                                                    "Remove Vault Copy",
+                                                    "Gỡ khỏi Vault",
+                                                ))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.clear_embedded_google_play_key(cx);
                                                 })),
@@ -2171,7 +2325,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                             Button::new("btn-mcp-apple-clear-emb")
                                                 .outline()
                                                 .xsmall()
-                                                .label(pick(lang, "Remove Vault Copy", "Gỡ khỏi Vault"))
+                                                .label(pick(
+                                                    lang,
+                                                    "Remove Vault Copy",
+                                                    "Gỡ khỏi Vault",
+                                                ))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.clear_embedded_apple_key(cx);
                                                 })),
@@ -2237,7 +2395,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                 .xsmall()
                                 .label(pick(lang, "Copy JSON", "Copy JSON"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.copy_mcp_text("diagnostics JSON", diagnostics_copy.clone(), cx);
+                                    this.copy_mcp_text(
+                                        "diagnostics JSON",
+                                        diagnostics_copy.clone(),
+                                        cx,
+                                    );
                                 })),
                         ),
                 )
@@ -2252,6 +2414,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                             rgb(0x34d399).into(),
                         ))
                         .child(badge_tag(
+                            "Per-App Vault Isolation",
+                            rgba(0x10b98120).into(),
+                            rgb(0x34d399).into(),
+                        ))
+                        .child(badge_tag(
                             "0600 Atomic Writes",
                             rgba(0x10b98120).into(),
                             rgb(0x34d399).into(),
@@ -2260,11 +2427,6 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                             "No Secrets in .shipapp.json",
                             rgba(0x3b82f624).into(),
                             rgb(0x60a5fa).into(),
-                        ))
-                        .child(badge_tag(
-                            "Dry-Run & Uncommitted Defaults",
-                            rgba(0xf59e0b22).into(),
-                            rgb(0xfbbf24).into(),
                         )),
                 )
                 .child(
@@ -2383,7 +2545,11 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                                 .small()
                                 .label(pick(lang, "Copy Client Config", "Copy cấu hình Client"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.copy_mcp_text("MCP client config", snippet_copy.clone(), cx);
+                                    this.copy_mcp_text(
+                                        "MCP client config",
+                                        snippet_copy.clone(),
+                                        cx,
+                                    );
                                 })),
                         )
                         .child(
@@ -2406,8 +2572,7 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
                         .text_color(muted_fg)
                         .child(format!("Check command: {check_auth_cmd}")),
                 ),
-        )
-        });
+        );
 
     div()
         .size_full()
@@ -2415,755 +2580,4 @@ pub fn render_mcp_view(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> imp
         .overflow_hidden()
         .child(left_col)
         .child(right_col)
-}
-
-fn render_store_sync_panel(
-    view: &ShipAppView,
-    cx: &mut Context<ShipAppView>,
-) -> impl IntoElement {
-    let t = cx.theme();
-    let dark = view.dark_mode;
-    let lang = view.ui_lang;
-    let border_col = t.border;
-    let muted_fg = t.muted_foreground;
-    let fg_col = t.foreground;
-    let sec_bg = t.secondary;
-    let active_loc = view.project.active_locale.clone();
-    let busy = view.mcp_sync_busy;
-    let busy_label = view.mcp_sync_busy_label.clone();
-
-    // Live character counts for official store limits
-    let play_title_len = view.mcp_play_title_input.read(cx).value().chars().count();
-    let play_short_len = view
-        .mcp_play_short_desc_input
-        .read(cx)
-        .value()
-        .chars()
-        .count();
-    let play_full_len = view
-        .mcp_play_full_desc_input
-        .read(cx)
-        .value()
-        .chars()
-        .count();
-    let asc_name_len = view.mcp_apple_name_input.read(cx).value().chars().count();
-    let asc_sub_len = view
-        .mcp_apple_subtitle_input
-        .read(cx)
-        .value()
-        .chars()
-        .count();
-    let asc_kw_len = view
-        .mcp_apple_keywords_input
-        .read(cx)
-        .value()
-        .chars()
-        .count();
-    let asc_promo_len = view.mcp_apple_promo_input.read(cx).value().chars().count();
-    let asc_desc_len = view.mcp_apple_desc_input.read(cx).value().chars().count();
-    let asc_wn_len = view
-        .mcp_apple_whats_new_input
-        .read(cx)
-        .value()
-        .chars()
-        .count();
-
-    let gp_ok = view.mcp_auth_snapshot["google_play"]["key_valid"] == true;
-    let apple_ok = view.mcp_auth_snapshot["app_store_connect"]["key_valid"] == true;
-    let want_play = matches!(
-        view.mcp_sync_platform,
-        McpSyncPlatform::Both | McpSyncPlatform::GooglePlay
-    );
-    let want_asc = matches!(
-        view.mcp_sync_platform,
-        McpSyncPlatform::Both | McpSyncPlatform::AppStore
-    );
-
-    let pkg_display = view
-        .mcp_profile
-        .google_play_default_package_name
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            (!view.project.bundle_id.trim().is_empty()).then_some(view.project.bundle_id.as_str())
-        })
-        .unwrap_or("(unset)")
-        .to_string();
-    let app_id_display = view
-        .mcp_profile
-        .apple_default_app_id
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or("(unset)")
-        .to_string();
-
-    let locales_snapshot: Vec<(String, String)> = view
-        .project
-        .locales
-        .iter()
-        .map(|l| (l.code.clone(), l.name.clone()))
-        .collect();
-    let locale_count = locales_snapshot.len();
-
-    // Pre-collect iterators capturing `cx` before subsequent `cx.listener(...)` calls.
-    let locale_chips = locales_snapshot
-        .into_iter()
-        .map(|(code, name)| {
-            let active = code == active_loc;
-            let label = format!("{code} · {name}");
-            let code_click = code.clone();
-            pill_chip(format!("mcp-loc-{code}"), label, active, dark, cx).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.switch_locale(code_click.clone(), window, cx);
-                },
-            ))
-        })
-        .collect::<Vec<_>>();
-
-    let versions_snapshot = view.mcp_apple_versions.clone();
-    let typed_vid = view.mcp_sync_version_id_input.read(cx).value().to_string();
-    let version_chips = versions_snapshot
-        .into_iter()
-        .map(|v| {
-            let active = typed_vid.trim() == v.id;
-            let tag = if v.editable {
-                format!("{} · {} ★", v.version_string, v.state)
-            } else {
-                format!("{} · {}", v.version_string, v.state)
-            };
-            let vid = v.id.clone();
-            let chip_id = format!("mcp-asc-ver-{}", v.id);
-            pill_chip(chip_id, tag, active, dark, cx).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    let v_clone = vid.clone();
-                    this.mcp_sync_version_id_input
-                        .update(cx, |s, cx| s.set_value(v_clone, window, cx));
-                    cx.notify();
-                },
-            ))
-        })
-        .collect::<Vec<_>>();
-
-    let slide_count = view.project.slides.len();
-    let report_text = view.mcp_sync_last_report.clone();
-    let report_copy = report_text.clone();
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        // Card 1: Localized Store Listing Editor (Title, Descriptions, Keywords, What's New)
-        .child(
-            section_card(cx)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(section_header(
-                            "icons/plug.svg",
-                            pick(
-                                lang,
-                                "Localized Store Listing Editor",
-                                "Biên tập nội dung cửa hàng theo ngôn ngữ",
-                            ),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .child(
-                                    Button::new("btn-mcp-mirror-p2a")
-                                        .outline()
-                                        .xsmall()
-                                        .label("Play → Apple")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.mirror_play_to_apple_listing(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("btn-mcp-mirror-a2p")
-                                        .outline()
-                                        .xsmall()
-                                        .label("Apple → Play")
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.mirror_apple_to_play_listing(window, cx);
-                                        })),
-                                )
-                                .child(
-                                    Button::new("btn-mcp-pull-listings")
-                                        .outline()
-                                        .xsmall()
-                                        .disabled(busy)
-                                        .label(pick(
-                                            lang,
-                                            "Pull from Store(s)",
-                                            "Kéo từ Store",
-                                        ))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.pull_mcp_store_listings(window, cx);
-                                        })),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.0))
-                        .text_color(muted_fg)
-                        .child(format!(
-                            "{} {active_loc}",
-                            pick(
-                                lang,
-                                "Editing titles, subtitles, keywords, release notes, and descriptions for locale:",
-                                "Đang chỉnh sửa tiêu đề, mô tả, từ khóa, ghi chú tính năng mới cho ngôn ngữ:",
-                            )
-                        )),
-                )
-                .child(div().flex().flex_wrap().gap_1p5().children(locale_chips))
-                // 2-column form: Google Play | Apple App Store
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .pt_1()
-                        // Left: Google Play
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p_3()
-                                .rounded_lg()
-                                .border_1()
-                                .border_color(border_col)
-                                .bg(sec_bg.opacity(0.22))
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(fg_col)
-                                                .child("Google Play Store"),
-                                        )
-                                        .child(badge_tag(
-                                            if gp_ok { "READY" } else { "NO KEY" },
-                                            if gp_ok {
-                                                rgba(0x10b98126).into()
-                                            } else {
-                                                rgba(0x64748b28).into()
-                                            },
-                                            if gp_ok {
-                                                rgb(0x34d399).into()
-                                            } else {
-                                                muted_fg
-                                            },
-                                        )),
-                                )
-                                .child(counter_field_label(
-                                    pick(lang, "App Title", "Tiêu đề ứng dụng"),
-                                    play_title_len,
-                                    30,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_play_title_input).small())
-                                .child(counter_field_label(
-                                    pick(lang, "Short Description", "Mô tả ngắn"),
-                                    play_short_len,
-                                    80,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_play_short_desc_input).small())
-                                .child(counter_field_label(
-                                    pick(
-                                        lang,
-                                        "Full Description & Features",
-                                        "Mô tả đầy đủ & Tính năng",
-                                    ),
-                                    play_full_len,
-                                    4000,
-                                    cx,
-                                ))
-                                .child(Textarea::new(&view.mcp_play_full_desc_input).small().h(px(120.0))),
-                        )
-                        // Right: Apple App Store Connect
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .p_3()
-                                .rounded_lg()
-                                .border_1()
-                                .border_color(border_col)
-                                .bg(sec_bg.opacity(0.22))
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(fg_col)
-                                                .child("Apple App Store"),
-                                        )
-                                        .child(badge_tag(
-                                            if apple_ok { "READY" } else { "NO KEY" },
-                                            if apple_ok {
-                                                rgba(0x10b98126).into()
-                                            } else {
-                                                rgba(0x64748b28).into()
-                                            },
-                                            if apple_ok {
-                                                rgb(0x34d399).into()
-                                            } else {
-                                                muted_fg
-                                            },
-                                        )),
-                                )
-                                .child(counter_field_label(
-                                    pick(lang, "Name", "Tên ứng dụng"),
-                                    asc_name_len,
-                                    30,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_apple_name_input).small())
-                                .child(counter_field_label(
-                                    pick(lang, "Subtitle", "Phụ đề"),
-                                    asc_sub_len,
-                                    30,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_apple_subtitle_input).small())
-                                .child(counter_field_label(
-                                    pick(lang, "Keywords (comma-separated)", "Từ khóa ASO"),
-                                    asc_kw_len,
-                                    100,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_apple_keywords_input).small())
-                                .child(counter_field_label(
-                                    pick(lang, "Promotional Text", "Văn bản quảng bá"),
-                                    asc_promo_len,
-                                    170,
-                                    cx,
-                                ))
-                                .child(Input::new(&view.mcp_apple_promo_input).small())
-                                .child(counter_field_label(
-                                    pick(
-                                        lang,
-                                        "Description & Features",
-                                        "Mô tả & Tính năng",
-                                    ),
-                                    asc_desc_len,
-                                    4000,
-                                    cx,
-                                ))
-                                .child(Textarea::new(&view.mcp_apple_desc_input).small().h(px(96.0)))
-                                .child(counter_field_label(
-                                    pick(
-                                        lang,
-                                        "What's New / Release Notes",
-                                        "Tính năng mới / Release Notes",
-                                    ),
-                                    asc_wn_len,
-                                    4000,
-                                    cx,
-                                ))
-                                .child(Textarea::new(&view.mcp_apple_whats_new_input).small().h(px(72.0))),
-                        ),
-                ),
-        )
-        // Card 2: Dual-Store MCP Sync & Publish
-        .child(
-            section_card(cx)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(section_header(
-                            "icons/shield-check.svg",
-                            pick(
-                                lang,
-                                "Dual-Store MCP Sync & Publish",
-                                "Đồng bộ & Cập nhật 2 Store qua MCP",
-                            ),
-                            cx,
-                        ))
-                        .child(badge_tag(
-                            "shipapp_sync_both_stores",
-                            accent_violet_soft(dark),
-                            accent_violet_text(dark),
-                        )),
-                )
-                // Target summary row
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .text_size(px(11.0))
-                        .text_color(muted_fg)
-                        .child(format!("Google Play: {pkg_display}"))
-                        .child("•")
-                        .child(format!("App Store App ID: {app_id_display}"))
-                        .child("•")
-                        .child(format!(
-                            "{slide_count} {} / {locale_count} {}",
-                            pick(lang, "slides", "slide"),
-                            pick(lang, "locales", "ngôn ngữ")
-                        )),
-                )
-                // Platform selector + Locale scope
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .child(
-                                    pill_chip(
-                                        "mcp-plat-both",
-                                        pick(lang, "Both Stores", "Cả 2 Store"),
-                                        view.mcp_sync_platform == McpSyncPlatform::Both,
-                                        dark,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mcp_sync_platform = McpSyncPlatform::Both;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(
-                                    pill_chip(
-                                        "mcp-plat-play",
-                                        "Google Play",
-                                        view.mcp_sync_platform == McpSyncPlatform::GooglePlay,
-                                        dark,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mcp_sync_platform = McpSyncPlatform::GooglePlay;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(
-                                    pill_chip(
-                                        "mcp-plat-apple",
-                                        "Apple App Store",
-                                        view.mcp_sync_platform == McpSyncPlatform::AppStore,
-                                        dark,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mcp_sync_platform = McpSyncPlatform::AppStore;
-                                        cx.notify();
-                                    })),
-                                ),
-                        )
-                        .child(div().w(px(1.0)).h(px(16.0)).bg(border_col))
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(
-                                    pill_chip(
-                                        "mcp-scope-all",
-                                        format!(
-                                            "{} ({locale_count})",
-                                            pick(lang, "All Locales", "Tất cả ngôn ngữ")
-                                        ),
-                                        view.mcp_sync_all_locales,
-                                        dark,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mcp_sync_all_locales = true;
-                                        cx.notify();
-                                    })),
-                                )
-                                .child(
-                                    pill_chip(
-                                        "mcp-scope-active",
-                                        format!(
-                                            "{} ({active_loc})",
-                                            pick(lang, "Active Only", "Chỉ")
-                                        ),
-                                        !view.mcp_sync_all_locales,
-                                        dark,
-                                        cx,
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.mcp_sync_all_locales = false;
-                                        cx.notify();
-                                    })),
-                                ),
-                        ),
-                )
-                // Content toggles
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1p5()
-                        .child(
-                            pill_chip(
-                                "mcp-tog-meta",
-                                pick(lang, "Metadata & Copy", "Tiêu đề & Mô tả"),
-                                view.mcp_sync_include_metadata,
-                                dark,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_sync_include_metadata = !this.mcp_sync_include_metadata;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            pill_chip(
-                                "mcp-tog-shots",
-                                pick(lang, "Screenshots", "Ảnh chụp màn hình"),
-                                view.mcp_sync_include_screenshots,
-                                dark,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_sync_include_screenshots =
-                                    !this.mcp_sync_include_screenshots;
-                                cx.notify();
-                            })),
-                        )
-                        .when(want_play, |r| {
-                            r.child(
-                                pill_chip(
-                                    "mcp-tog-fg",
-                                    "Feature Graphic (Play)",
-                                    view.mcp_sync_include_feature_graphic,
-                                    dark,
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mcp_sync_include_feature_graphic =
-                                        !this.mcp_sync_include_feature_graphic;
-                                    cx.notify();
-                                })),
-                            )
-                            .child(
-                                pill_chip(
-                                    "mcp-tog-icon",
-                                    "App Icon (Play)",
-                                    view.mcp_sync_include_icon,
-                                    dark,
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mcp_sync_include_icon = !this.mcp_sync_include_icon;
-                                    cx.notify();
-                                })),
-                            )
-                        })
-                        .child(
-                            pill_chip(
-                                "mcp-tog-replace",
-                                pick(lang, "Replace Existing Images", "Thay thế ảnh cũ"),
-                                view.mcp_sync_replace_existing,
-                                dark,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.mcp_sync_replace_existing = !this.mcp_sync_replace_existing;
-                                cx.notify();
-                            })),
-                        )
-                        .when(want_play, |r| {
-                            r.child(
-                                pill_chip(
-                                    "mcp-tog-commit",
-                                    pick(
-                                        lang,
-                                        "Commit Google Play Edit",
-                                        "Commit Google Play Edit",
-                                    ),
-                                    view.mcp_sync_commit_play,
-                                    dark,
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mcp_sync_commit_play = !this.mcp_sync_commit_play;
-                                    cx.notify();
-                                })),
-                            )
-                        }),
-                )
-                // Apple Version ID override + Fetch Versions
-                .when(want_asc, |c| {
-                    c.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_end()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(field_label(
-                                                pick(
-                                                    lang,
-                                                    "Apple App Store Version ID (optional — auto-resolves editable version)",
-                                                    "Apple Version ID (tùy chọn — tự tìm bản editable nếu bỏ trống)",
-                                                ),
-                                                cx,
-                                            ))
-                                            .child(Input::new(&view.mcp_sync_version_id_input).small()),
-                                    )
-                                    .child(
-                                        Button::new("btn-mcp-fetch-versions")
-                                            .outline()
-                                            .small()
-                                            .disabled(busy)
-                                            .label(pick(lang, "Fetch Versions", "Lấy phiên bản"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.fetch_mcp_apple_versions(cx);
-                                            })),
-                                    ),
-                            )
-                            .when(!version_chips.is_empty(), |r| {
-                                r.child(div().flex().flex_wrap().gap_1p5().children(version_chips))
-                            }),
-                    )
-                })
-                // Action buttons
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .pt_1()
-                        .child(
-                            Button::new("btn-mcp-dry-run")
-                                .outline()
-                                .small()
-                                .disabled(busy)
-                                .label(pick(
-                                    lang,
-                                    "Dry-Run Preview",
-                                    "Xem trước Dry-Run",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_mcp_store_sync(true, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("btn-mcp-sync-live")
-                                .primary()
-                                .small()
-                                .disabled(busy)
-                                .label(pick(
-                                    lang,
-                                    "Sync Live to Store(s)",
-                                    "Đồng bộ Live lên Store",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_mcp_store_sync(false, cx);
-                                })),
-                        )
-                        .when(busy, |r| {
-                            r.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(accent_violet_text(dark))
-                                    .child(busy_label),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(muted_fg)
-                        .child(pick(
-                            lang,
-                            "Safe defaults: Google Play edits stay uncommitted unless 'Commit Google Play Edit' is toggled on. Apple updates target the editable App Store version (never auto-submits for review). Exports Fastlane assets once and cleans temp files automatically.",
-                            "Mặc định an toàn: chỉnh sửa Google Play giữ ở trạng thái chưa commit trừ khi bật 'Commit Google Play Edit'. Apple chỉ cập nhật bản đang mở chỉnh sửa (không tự gửi review). Tự xuất asset Fastlane 1 lần và dọn file tạm.",
-                        )),
-                ),
-        )
-        // Card 3: Sync Plan & Live Report
-        .when_some(report_text, |c, report| {
-            c.child(
-                section_card(cx)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(section_header(
-                                "icons/terminal.svg",
-                                pick(
-                                    lang,
-                                    "Sync Plan & Live Store Report",
-                                    "Kế hoạch & Báo cáo đồng bộ Store",
-                                ),
-                                cx,
-                            ))
-                            .when_some(report_copy, |r, txt| {
-                                r.child(
-                                    Button::new("btn-mcp-copy-report")
-                                        .outline()
-                                        .xsmall()
-                                        .label(pick(lang, "Copy Report", "Copy báo cáo"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.copy_mcp_text(
-                                                "store sync report",
-                                                txt.clone(),
-                                                cx,
-                                            );
-                                        })),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("mcp-sync-report-scroll")
-                            .max_h(px(280.0))
-                            .overflow_y_scroll()
-                            .p_2p5()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(border_col)
-                            .bg(sec_bg.opacity(0.35))
-                            .text_size(px(10.5))
-                            .text_color(fg_col)
-                            .child(report),
-                    ),
-            )
-        })
 }
