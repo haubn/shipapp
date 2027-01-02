@@ -27,7 +27,7 @@
 ### Вариант A: Скачать готовые релизы
 Скачайте архив для вашей платформы со страницы **GitHub Releases** (каждый архив включает студию/CLI `shipapp`, headless-сервер `shipapp-mcp` и файл `SHA256SUMS.txt`):
 - **macOS (Apple Silicon и Intel)**: `shipapp-<version>-macos-arm64.tar.gz` или `shipapp-<version>-macos-x64.tar.gz` (содержит `ShipApp.app` и `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` и `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` и `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` и `shipapp-mcp`).
 
 ### Вариант B: Сборка из исходного кода

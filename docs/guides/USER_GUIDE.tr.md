@@ -27,7 +27,7 @@ Resimli, adım adım **ShipApp Kullanım Kılavuzu**na hoş geldiniz. ShipApp; *
 ### Seçenek A: Hazır Sürümleri İndirin
 Platformunuza uygun arşivi **GitHub Releases** sayfasından indirin (her arşiv hem `shipapp` Stüdyo/CLI hem de başsız `shipapp-mcp` sunucusu ile `SHA256SUMS.txt` dosyasını içerir):
 - **macOS (Apple Silicon ve Intel)**: `shipapp-<version>-macos-arm64.tar.gz` veya `shipapp-<version>-macos-x64.tar.gz` (`ShipApp.app` ve `shipapp-mcp` içerir).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` ve `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` ve `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` ve `shipapp-mcp`).
 
 ### Seçenek B: Kaynak Koddan Derleyin

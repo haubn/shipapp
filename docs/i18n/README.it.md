@@ -163,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI e Release)
 
-Due workflow automatizzati compilano per **macOS (ARM64 e Intel)**, **Windows (x64)** e **Linux (x64)** su **4 runner paralleli**:
+Due workflow automatizzati compilano per **macOS (ARM64 e Intel)**, **Windows (x64 & ARM64)** e **Linux (x64)** su **4 runner paralleli**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: viene eseguito ai push su `main`, sulle Pull Request e tramite `workflow_dispatch`.
   - `lint-and-test`: esegue `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` e `cargo test -p shipapp-app --locked`.

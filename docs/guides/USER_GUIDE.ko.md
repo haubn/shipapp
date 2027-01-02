@@ -27,7 +27,7 @@
 ### 방법 A: 사전 빌드된 릴리스 다운로드
 **GitHub Releases**에서 사용 중인 플랫폼용 아카이브를 다운로드하세요. 모든 아카이브에는 `shipapp` 스튜디오/CLI, 헤드리스 `shipapp-mcp` 서버, 그리고 `SHA256SUMS.txt`가 함께 포함되어 있습니다.
 - **macOS (Apple Silicon 및 Intel)**: `shipapp-<version>-macos-arm64.tar.gz` 또는 `shipapp-<version>-macos-x64.tar.gz` (`ShipApp.app` 및 `shipapp-mcp` 포함).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` 및 `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` 및 `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` 및 `shipapp-mcp`).
 
 ### 방법 B: 소스에서 빌드

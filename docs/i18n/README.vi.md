@@ -200,7 +200,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI & Phát hành)
 
-Hai quy trình tự động biên dịch cho **macOS (ARM64 & Intel)**, **Windows (x64)** và **Linux (x64)** trên **4 runner song song**:
+Hai quy trình tự động biên dịch cho **macOS (ARM64 & Intel)**, **Windows (x64 & ARM64)** và **Linux (x64)** trên **5 runner song song**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: Chạy khi push lên `main`, tạo Pull Request (bỏ qua thay đổi chỉ trong `docs/**` và `*.md`) và kích hoạt `workflow_dispatch`.
   - `lint-and-test`: chạy `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-ai --locked`, `cargo test -p shipapp-mcp --release --locked` và `cargo test -p shipapp-app --locked`.

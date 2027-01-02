@@ -163,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (التكامل المستمر والإصدارات)
 
-يبني مسارا عمل تلقائيان نسخًا لأنظمة **macOS (ARM64 وIntel)**، و**Windows (x64)**، و**Linux (x64)** عبر **4 مشغّلات متوازية (runners)**:
+يبني مسارا عمل تلقائيان نسخًا لأنظمة **macOS (ARM64 وIntel)**، و**Windows (x64 & ARM64)**، و**Linux (x64)** عبر **4 مشغّلات متوازية (runners)**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: يعمل عند الدفع (push) إلى `main`، وطلبات السحب (Pull Requests)، و`workflow_dispatch`.
   - `lint-and-test`: ينفّذ `cargo clippy --workspace --all-targets -- -D warnings`، و`cargo test -p shipapp-core --release --locked`، و`cargo test -p shipapp-mcp --locked`، و`cargo test -p shipapp-app --locked`.

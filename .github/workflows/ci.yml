@@ -112,6 +112,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: shipapp-windows-x64
             cache_key: shipapp-windows-x64
+          - name: Windows ARM64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset: shipapp-windows-arm64
+            cache_key: shipapp-windows-arm64
           - name: Linux x64
             os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
@@ -161,6 +166,26 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: "12.0"
         run: cargo build --release --locked --target ${{ matrix.target }} -p shipapp-app -p shipapp-mcp
+
+      - name: Prepare toolchain (Windows ARM64)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          # ring needs clang on aarch64-windows
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            $llvm = "C:\Program Files\LLVM\bin"
+            if (-not (Test-Path "$llvm\clang.exe")) { choco install llvm -y --no-progress }
+            Add-Content $env:GITHUB_PATH $llvm
+            $env:PATH = "$llvm;$env:PATH"
+          }
+          clang --version
+          # HLSL shader compiler for gpui D3D11 renderer
+          if (-not $env:GPUI_FXC_PATH) {
+            $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+            $fxc = Get-ChildItem $kits -Recurse -Filter fxc.exe -ErrorAction SilentlyContinue |
+              Sort-Object { $_.FullName -match '\\arm64\\' } -Descending | Select-Object -First 1
+            if ($fxc) { "GPUI_FXC_PATH=$($fxc.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV; Write-Host "fxc: $($fxc.FullName)" }
+          }
 
       - name: Build release binary (Linux / Windows)
         if: runner.os != 'macOS'

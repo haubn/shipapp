@@ -27,7 +27,7 @@ Selamat datang di **Panduan Pengguna ShipApp** bergambar langkah demi langkah. S
 ### Opsi A: Unduh Rilis Siap Pakai
 Unduh arsip untuk platform Anda dari **GitHub Releases** (setiap arsip menyertakan Studio/CLI `shipapp`, server headless `shipapp-mcp`, dan `SHA256SUMS.txt`):
 - **macOS (Apple Silicon & Intel)**: `shipapp-<version>-macos-arm64.tar.gz` atau `shipapp-<version>-macos-x64.tar.gz` (berisi `ShipApp.app` dan `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` dan `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` dan `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` dan `shipapp-mcp`).
 
 ### Opsi B: Bangun dari Kode Sumber

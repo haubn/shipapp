@@ -27,7 +27,7 @@
 ### الخيار أ: تنزيل الإصدارات الجاهزة
 نزّل الأرشيف الخاص بنظامك من صفحة **GitHub Releases** (يحتوي كل أرشيف على كلٍّ من استوديو/أداة CLI المسماة `shipapp` وخادم `shipapp-mcp` إضافةً إلى ملف `SHA256SUMS.txt`):
 - **macOS (Apple Silicon وIntel)**: `shipapp-<version>-macos-arm64.tar.gz` أو `shipapp-<version>-macos-x64.tar.gz` (يتضمن `ShipApp.app` و`shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` و`shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` و`shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` و`shipapp-mcp`).
 
 ### الخيار ب: البناء من الشيفرة المصدرية

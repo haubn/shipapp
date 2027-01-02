@@ -27,7 +27,8 @@ Chào mừng bạn đến với **Hướng dẫn sử dụng ShipApp** từng b�
 ### Tùy chọn A: Tải bản phát hành dựng sẵn
 Tải gói nén dành cho nền tảng của bạn từ **GitHub Releases** (mỗi gói đều bao gồm cả ứng dụng Studio/CLI `shipapp` lẫn máy chủ headless `shipapp-mcp`, kèm theo tệp `SHA256SUMS.txt`):
 - **macOS (Apple Silicon & Intel)**: `shipapp-<version>-macos-arm64.tar.gz` hoặc `shipapp-<version>-macos-x64.tar.gz` (chứa `ShipApp.app` và `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` và `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` và `shipapp-mcp.exe`).
+- **Windows ARM64**: `shipapp-<version>-windows-arm64.zip`.
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` và `shipapp-mcp`).
 
 > [!NOTE]

@@ -27,7 +27,7 @@ Welkom bij de geïllustreerde stapsgewijze **ShipApp-gebruikershandleiding**. Sh
 ### Optie A: Vooraf gebouwde releases downloaden
 Download het archief voor jouw platform via **GitHub Releases** (elk archief bevat zowel de `shipapp` Studio/CLI als de headless `shipapp-mcp`-server, plus `SHA256SUMS.txt`):
 - **macOS (Apple Silicon & Intel)**: `shipapp-<version>-macos-arm64.tar.gz` of `shipapp-<version>-macos-x64.tar.gz` (bevat `ShipApp.app` en `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` en `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` en `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` en `shipapp-mcp`).
 
 ### Optie B: Bouwen vanuit de broncode

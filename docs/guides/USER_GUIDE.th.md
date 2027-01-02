@@ -27,7 +27,7 @@
 ### ตัวเลือก A: ดาวน์โหลดรุ่นที่บิลด์ไว้แล้ว (Prebuilt Releases)
 ดาวน์โหลดไฟล์บีบอัดสำหรับแพลตฟอร์มของคุณจาก **GitHub Releases** (ทุกไฟล์ประกอบด้วยทั้งสตูดิโอ/CLI `shipapp` เซิร์ฟเวอร์ headless `shipapp-mcp` และ `SHA256SUMS.txt`):
 - **macOS (Apple Silicon & Intel)**: `shipapp-<version>-macos-arm64.tar.gz` หรือ `shipapp-<version>-macos-x64.tar.gz` (ประกอบด้วย `ShipApp.app` และ `shipapp-mcp`)
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` และ `shipapp-mcp.exe`)
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` และ `shipapp-mcp.exe`)
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` และ `shipapp-mcp`)
 
 ### ตัวเลือก B: บิลด์จากซอร์สโค้ด

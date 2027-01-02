@@ -27,7 +27,7 @@
 ### विकल्प A: प्रीबिल्ट रिलीज़ डाउनलोड करें
 **GitHub Releases** से अपने प्लेटफ़ॉर्म के लिए आर्काइव डाउनलोड करें (प्रत्येक आर्काइव में `shipapp` स्टूडियो/CLI, हेडलेस `shipapp-mcp` सर्वर और `SHA256SUMS.txt` शामिल होते हैं):
 - **macOS (Apple Silicon और Intel)**: `shipapp-<version>-macos-arm64.tar.gz` या `shipapp-<version>-macos-x64.tar.gz` (`ShipApp.app` और `shipapp-mcp` शामिल)।
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` और `shipapp-mcp.exe`)।
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` और `shipapp-mcp.exe`)।
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` और `shipapp-mcp`)।
 
 ### विकल्प B: सोर्स कोड से बिल्ड करें

@@ -27,7 +27,7 @@ Selamat datang ke **Panduan Pengguna ShipApp** bergambar langkah demi langkah. S
 ### Pilihan A: Muat Turun Keluaran Prabinari
 Muat turun arkib untuk platform anda daripada **GitHub Releases** (setiap arkib menyertakan Studio/CLI `shipapp` serta pelayan headless `shipapp-mcp`, dan juga `SHA256SUMS.txt`):
 - **macOS (Apple Silicon & Intel)**: `shipapp-<version>-macos-arm64.tar.gz` atau `shipapp-<version>-macos-x64.tar.gz` (mengandungi `ShipApp.app` dan `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` dan `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` dan `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` dan `shipapp-mcp`).
 
 ### Pilihan B: Bina daripada Kod Sumber

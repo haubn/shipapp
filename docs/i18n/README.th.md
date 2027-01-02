@@ -163,7 +163,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 ## GitHub Actions (CI และ Release)
 
-เวิร์กโฟลว์อัตโนมัติสองตัวจะบิลด์สำหรับ **macOS (ARM64 & Intel)**, **Windows (x64)** และ **Linux (x64)** บน **4 runners แบบขนาน**:
+เวิร์กโฟลว์อัตโนมัติสองตัวจะบิลด์สำหรับ **macOS (ARM64 & Intel)**, **Windows (x64 & ARM64)** และ **Linux (x64)** บน **4 runners แบบขนาน**:
 
 - **[.github/workflows/ci.yml](../../.github/workflows/ci.yml)**: ทำงานเมื่อ push ไปยัง `main`, เปิด Pull Request และสั่งรันผ่าน `workflow_dispatch`
   - `lint-and-test`: รัน `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test -p shipapp-core --release --locked`, `cargo test -p shipapp-mcp --locked` และ `cargo test -p shipapp-app --locked`

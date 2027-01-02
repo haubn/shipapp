@@ -27,7 +27,7 @@ Witamy w ilustrowanym poradniku krok po kroku **ShipApp**. ShipApp to wieloplatf
 ### Opcja A: Pobieranie gotowych wydań
 Pobierz archiwum dla swojej platformy z **GitHub Releases** (każde archiwum zawiera zarówno studio/CLI `shipapp`, jak i headless serwer `shipapp-mcp` oraz plik `SHA256SUMS.txt`):
 - **macOS (Apple Silicon i Intel)**: `shipapp-<version>-macos-arm64.tar.gz` lub `shipapp-<version>-macos-x64.tar.gz` (zawiera `ShipApp.app` oraz `shipapp-mcp`).
-- **Windows (x64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` oraz `shipapp-mcp.exe`).
+- **Windows (x64 & ARM64)**: `shipapp-<version>-windows-x64.zip` (`shipapp.exe` oraz `shipapp-mcp.exe`).
 - **Linux (x64)**: `shipapp-<version>-linux-x64.tar.gz` (`shipapp` oraz `shipapp-mcp`).
 
 ### Opcja B: Kompilacja ze źródeł
