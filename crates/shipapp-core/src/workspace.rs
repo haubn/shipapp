@@ -1,5 +1,8 @@
 use crate::i18n::UiLang;
-use crate::model::{CURRENT_SCHEMA_VERSION, ReleaseStatus, ShipProject, now_unix_secs};
+use crate::model::{
+    CURRENT_SCHEMA_VERSION, ProjectInitTemplate, ProjectPlatformPreset, ReleaseStatus,
+    ShipProject, now_unix_secs,
+};
 use crate::project_io::{load_project, save_project};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -52,6 +55,17 @@ fn normalize_path(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+pub fn is_managed_path(path: &Path, managed_root: Option<&Path>) -> bool {
+    let Some(root) = managed_root else {
+        return false;
+    };
+    let norm_file = normalize_path(path);
+    let norm_root = normalize_path(root);
+    norm_file
+        .parent()
+        .is_some_and(|parent| parent.starts_with(&norm_root) && parent != norm_root)
+}
+
 fn slugify_name(raw: &str) -> String {
     let s: String = raw
         .chars()
@@ -84,6 +98,28 @@ fn slugify_name(raw: &str) -> String {
     }
 }
 
+pub fn suggest_bundle_id(app_name: &str) -> String {
+    let compact: String = slugify_name(app_name).replace('-', "");
+    if compact.is_empty() || compact == "shipappproject" {
+        "com.example.myapp".to_string()
+    } else {
+        format!("com.example.{compact}")
+    }
+}
+
+pub fn is_valid_bundle_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) || !trimmed.contains('.') {
+        return false;
+    }
+    trimmed.split('.').all(|seg| {
+        !seg.is_empty()
+            && seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    })
+}
+
 fn unique_project_dir(root_dir: &Path, app_name: &str) -> PathBuf {
     let base = slugify_name(app_name);
     let candidate = root_dir.join(&base);
@@ -97,6 +133,71 @@ fn unique_project_dir(root_dir: &Path, app_name: &str) -> PathBuf {
         }
     }
     root_dir.join(format!("{base}-{}", now_unix_secs()))
+}
+
+fn unique_project_file_in_dir(dir: &Path, app_name: &str) -> PathBuf {
+    let base = slugify_name(app_name);
+    let candidate = dir.join(format!("{base}.shipapp.json"));
+    if !candidate.exists() {
+        return candidate;
+    }
+    for n in 2..=9999 {
+        let next = dir.join(format!("{base}-{n}.shipapp.json"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{base}-{}.shipapp.json", now_unix_secs()))
+}
+
+fn copy_dir_siblings(src_dir: &Path, dst_dir: &Path, skip_root_files: &[&str]) -> Result<()> {
+    for entry in fs::read_dir(src_dir)
+        .with_context(|| format!("Failed to read directory {}", src_dir.display()))?
+    {
+        let entry = entry?;
+        let file_name = entry.file_name();
+        let name_str = file_name.to_string_lossy();
+        if skip_root_files.iter().any(|skip| name_str == *skip) {
+            continue;
+        }
+        let src_path = entry.path();
+        let dst_path = dst_dir.join(&file_name);
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            fs::create_dir_all(&dst_path)?;
+            copy_dir_siblings(&src_path, &dst_path, &[".git", "dist", "target"])?;
+        } else if file_type.is_file() {
+            fs::copy(&src_path, &dst_path).with_context(|| {
+                format!(
+                    "Failed to copy asset {} to {}",
+                    src_path.display(),
+                    dst_path.display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectSortOrder {
+    #[default]
+    PinnedFirst,
+    Recent,
+    NameAsc,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreateProjectOptions {
+    pub app_name: String,
+    pub bundle_id: String,
+    pub version: String,
+    pub build_number: String,
+    pub primary_locale: String,
+    pub platforms: ProjectPlatformPreset,
+    pub init_template: ProjectInitTemplate,
+    pub custom_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,6 +216,8 @@ pub struct ProjectRecord {
     #[serde(default)]
     pub bundle_id: String,
     pub path: PathBuf,
+    #[serde(default)]
+    pub platforms: ProjectPlatformPreset,
     #[serde(default)]
     pub active_version: String,
     #[serde(default)]
@@ -135,6 +238,12 @@ pub struct ProjectRecord {
     pub last_opened_at: u64,
     #[serde(default = "default_accent_hex")]
     pub accent_hex: String,
+}
+
+impl ProjectRecord {
+    pub fn is_file_present(&self) -> bool {
+        self.path.is_file()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,16 +301,35 @@ pub fn save_workspace(ws: &ProjectWorkspace) -> Result<()> {
 
 impl ProjectWorkspace {
     pub fn sorted_projects(&self) -> Vec<&ProjectRecord> {
+        self.sorted_projects_by(ProjectSortOrder::PinnedFirst)
+    }
+
+    pub fn sorted_projects_by(&self, order: ProjectSortOrder) -> Vec<&ProjectRecord> {
         let mut items: Vec<&ProjectRecord> = self.projects.iter().collect();
-        items.sort_by(|a, b| {
-            b.pinned
+        items.sort_by(|a, b| match order {
+            ProjectSortOrder::PinnedFirst => b
+                .pinned
                 .cmp(&a.pinned)
                 .then_with(|| b.last_opened_at.cmp(&a.last_opened_at))
                 .then_with(|| {
                     a.app_name
                         .to_ascii_lowercase()
                         .cmp(&b.app_name.to_ascii_lowercase())
-                })
+                }),
+            ProjectSortOrder::Recent => b
+                .last_opened_at
+                .cmp(&a.last_opened_at)
+                .then_with(|| b.pinned.cmp(&a.pinned))
+                .then_with(|| {
+                    a.app_name
+                        .to_ascii_lowercase()
+                        .cmp(&b.app_name.to_ascii_lowercase())
+                }),
+            ProjectSortOrder::NameAsc => a
+                .app_name
+                .to_ascii_lowercase()
+                .cmp(&b.app_name.to_ascii_lowercase())
+                .then_with(|| b.last_opened_at.cmp(&a.last_opened_at)),
         });
         items
     }
@@ -250,6 +378,7 @@ impl ProjectWorkspace {
             existing.app_name = project.app_name.clone();
             existing.bundle_id = project.bundle_id.clone();
             existing.path = norm;
+            existing.platforms = project.target_platforms;
             existing.active_version = project.app_version.clone();
             existing.active_build = project.build_number.clone();
             existing.version_count = version_count;
@@ -268,6 +397,7 @@ impl ProjectWorkspace {
             app_name: project.app_name.clone(),
             bundle_id: project.bundle_id.clone(),
             path: norm,
+            platforms: project.target_platforms,
             active_version: project.app_version.clone(),
             active_build: project.build_number.clone(),
             version_count,
@@ -284,6 +414,78 @@ impl ProjectWorkspace {
         record
     }
 
+    pub fn create_project_with_options(
+        &mut self,
+        root_dir: &Path,
+        opts: &CreateProjectOptions,
+    ) -> Result<(ProjectRecord, ShipProject)> {
+        let name = opts.app_name.trim();
+        if name.is_empty() {
+            bail!("App name cannot be empty");
+        }
+        let ver = if opts.version.trim().is_empty() {
+            "1.0.0"
+        } else {
+            opts.version.trim()
+        };
+        let build = if opts.build_number.trim().is_empty() {
+            "1"
+        } else {
+            opts.build_number.trim()
+        };
+        let loc = if opts.primary_locale.trim().is_empty() {
+            "en-US"
+        } else {
+            opts.primary_locale.trim()
+        };
+        let bundle = if opts.bundle_id.trim().is_empty() {
+            suggest_bundle_id(name)
+        } else {
+            opts.bundle_id.trim().to_string()
+        };
+
+        let project = ShipProject::new_configured(
+            name,
+            &bundle,
+            ver,
+            build,
+            loc,
+            opts.platforms,
+            opts.init_template,
+        );
+
+        let file_path = if let Some(ref target) = opts.custom_dir {
+            if target
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+            {
+                if let Some(parent) = target.parent()
+                    && !parent.as_os_str().is_empty()
+                {
+                    fs::create_dir_all(parent).with_context(|| {
+                        format!("Failed to create project directory {}", parent.display())
+                    })?;
+                }
+                target.clone()
+            } else {
+                fs::create_dir_all(target).with_context(|| {
+                    format!("Failed to create project directory {}", target.display())
+                })?;
+                unique_project_file_in_dir(target, name)
+            }
+        } else {
+            let dir = unique_project_dir(root_dir, name);
+            fs::create_dir_all(&dir)
+                .with_context(|| format!("Failed to create project directory {}", dir.display()))?;
+            dir.join("project.shipapp.json")
+        };
+
+        save_project(&file_path, &project)?;
+        let record = self.register_or_update_project(&file_path, &project);
+        Ok((record, project))
+    }
+
     pub fn create_managed_project(
         &mut self,
         root_dir: &Path,
@@ -293,46 +495,32 @@ impl ProjectWorkspace {
         build_number: &str,
         primary_locale: &str,
     ) -> Result<(ProjectRecord, ShipProject)> {
-        let name = app_name.trim();
-        if name.is_empty() {
-            bail!("App name cannot be empty");
-        }
-        let ver = if version.trim().is_empty() {
-            "1.0.0"
-        } else {
-            version.trim()
-        };
-        let build = if build_number.trim().is_empty() {
-            "1"
-        } else {
-            build_number.trim()
-        };
-        let loc = if primary_locale.trim().is_empty() {
-            "en-US"
-        } else {
-            primary_locale.trim()
-        };
-        let bundle = if bundle_id.trim().is_empty() {
-            format!("com.example.{}", slugify_name(name).replace('-', ""))
-        } else {
-            bundle_id.trim().to_string()
-        };
+        self.create_project_with_options(
+            root_dir,
+            &CreateProjectOptions {
+                app_name: app_name.to_string(),
+                bundle_id: bundle_id.to_string(),
+                version: version.to_string(),
+                build_number: build_number.to_string(),
+                primary_locale: primary_locale.to_string(),
+                platforms: ProjectPlatformPreset::Both,
+                init_template: ProjectInitTemplate::StarterCopy,
+                custom_dir: None,
+            },
+        )
+    }
 
-        let mut project = ShipProject::demo_project_for_locale(loc);
-        project.app_name = name.to_string();
-        project.bundle_id = bundle;
-        project.app_version = ver.to_string();
-        project.build_number = build.to_string();
-        project.versions.clear();
-        project.ensure_active_version_entry();
-
-        let dir = unique_project_dir(root_dir, name);
+    pub fn save_scratch_project_to_workspace(
+        &mut self,
+        root_dir: &Path,
+        project: &ShipProject,
+    ) -> Result<ProjectRecord> {
+        let dir = unique_project_dir(root_dir, &project.app_name);
         fs::create_dir_all(&dir)
             .with_context(|| format!("Failed to create project directory {}", dir.display()))?;
         let file_path = dir.join("project.shipapp.json");
-        save_project(&file_path, &project)?;
-        let record = self.register_or_update_project(&file_path, &project);
-        Ok((record, project))
+        save_project(&file_path, project)?;
+        Ok(self.register_or_update_project(&file_path, project))
     }
 
     pub fn duplicate_managed_project(
@@ -361,10 +549,89 @@ impl ProjectWorkspace {
         let dir = unique_project_dir(root_dir, &name);
         fs::create_dir_all(&dir)
             .with_context(|| format!("Failed to create duplicate project dir {}", dir.display()))?;
+
+        // Copy sibling managed assets only when the source lives inside managed root_dir.
+        if is_managed_path(&source.path, Some(root_dir))
+            && let Some(src_parent) = source.path.parent()
+        {
+            copy_dir_siblings(
+                src_parent,
+                &dir,
+                &["project.shipapp.json", ".git", "dist", "target"],
+            )?;
+        }
+
         let file_path = dir.join("project.shipapp.json");
         save_project(&file_path, &proj)?;
         let record = self.register_or_update_project(&file_path, &proj);
         Ok((record, proj))
+    }
+
+    pub fn relink_project_path(
+        &mut self,
+        id: &str,
+        new_path: &Path,
+    ) -> Result<(ProjectRecord, ShipProject)> {
+        if !self.projects.iter().any(|p| p.id == id) {
+            bail!("Project '{id}' not found in workspace");
+        }
+        let proj = load_project(new_path)?;
+        let norm = normalize_path(new_path);
+        let now = now_unix_secs();
+
+        // Remove any other duplicate entry pointing to the same normalized file path.
+        self.projects
+            .retain(|p| p.id == id || normalize_path(&p.path) != norm);
+
+        let versions_summary: Vec<VersionBrief> = if proj.versions.is_empty() {
+            vec![VersionBrief {
+                version: proj.app_version.clone(),
+                build_number: proj.build_number.clone(),
+                status: ReleaseStatus::Draft,
+            }]
+        } else {
+            proj.versions
+                .iter()
+                .map(|v| VersionBrief {
+                    version: v.version.clone(),
+                    build_number: v.build_number.clone(),
+                    status: v.status,
+                })
+                .collect()
+        };
+
+        let existing = self
+            .projects
+            .iter_mut()
+            .find(|p| p.id == id)
+            .with_context(|| format!("Project '{id}' not found in workspace"))?;
+        existing.app_name = proj.app_name.clone();
+        existing.bundle_id = proj.bundle_id.clone();
+        existing.path = norm;
+        existing.platforms = proj.target_platforms;
+        existing.active_version = proj.app_version.clone();
+        existing.active_build = proj.build_number.clone();
+        existing.version_count = versions_summary.len();
+        existing.versions_summary = versions_summary;
+        existing.locale_count = proj.locales.len();
+        existing.slide_count = proj.slides.len();
+        existing.last_opened_at = now;
+        existing.accent_hex = proj.icon.monogram_accent.to_hex_rgb();
+        let updated = existing.clone();
+        self.last_active_project_id = Some(updated.id.clone());
+        Ok((updated, proj))
+    }
+
+    pub fn prune_missing_projects(&mut self) -> usize {
+        let before = self.projects.len();
+        self.projects.retain(|p| p.path.is_file());
+        let removed = before.saturating_sub(self.projects.len());
+        if let Some(ref last_id) = self.last_active_project_id
+            && !self.projects.iter().any(|p| p.id == *last_id)
+        {
+            self.last_active_project_id = self.projects.first().map(|p| p.id.clone());
+        }
+        removed
     }
 
     pub fn toggle_pin(&mut self, id: &str) -> bool {
@@ -375,7 +642,12 @@ impl ProjectWorkspace {
         false
     }
 
-    pub fn remove_project(&mut self, id: &str, delete_files: bool) -> Result<()> {
+    pub fn remove_project_in_root(
+        &mut self,
+        id: &str,
+        delete_files: bool,
+        managed_root: Option<&Path>,
+    ) -> Result<ProjectRecord> {
         let Some(pos) = self.projects.iter().position(|p| p.id == id) else {
             bail!("Project '{id}' not found in workspace");
         };
@@ -386,16 +658,19 @@ impl ProjectWorkspace {
         if delete_files && removed.path.exists() {
             let norm_file = normalize_path(&removed.path);
             let _ = fs::remove_file(&norm_file);
-            if let (Some(parent), Some(managed_root)) =
-                (norm_file.parent(), managed_projects_dir())
-            {
-                let norm_root = normalize_path(&managed_root);
+            if let (Some(parent), Some(root)) = (norm_file.parent(), managed_root) {
+                let norm_root = normalize_path(root);
                 if parent.starts_with(&norm_root) && parent != norm_root {
                     let _ = fs::remove_dir_all(parent);
                 }
             }
         }
-        Ok(())
+        Ok(removed)
+    }
+
+    pub fn remove_project(&mut self, id: &str, delete_files: bool) -> Result<()> {
+        self.remove_project_in_root(id, delete_files, managed_projects_dir().as_deref())
+            .map(|_| ())
     }
 }
 

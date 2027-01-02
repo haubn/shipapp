@@ -12,13 +12,31 @@ pub fn render_status_bar(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> i
     let lang = view.ui_lang;
     let dark = view.dark_mode;
 
-    let file_label = view
+    let app_title = {
+        let trimmed = view.project.app_name.trim();
+        if trimmed.is_empty() {
+            lang.pick("Chưa đặt tên", "Untitled").to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let loc_hint = view
         .project_path
         .as_ref()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| lang.pick("Chưa lưu file", "Untitled project").to_string());
+        .map(|p| {
+            let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+            if fname == "project.shipapp.json" {
+                p.parent()
+                    .and_then(|d| d.file_name())
+                    .and_then(|s| s.to_str())
+                    .map(|s| format!("{s}/"))
+                    .unwrap_or_else(|| fname.to_string())
+            } else {
+                fname.to_string()
+            }
+        })
+        .unwrap_or_else(|| lang.pick("Chưa lưu", "Unsaved").to_string());
+    let file_label = format!("{app_title} • {loc_hint}");
 
     let locale_name = view
         .project
@@ -72,15 +90,27 @@ pub fn render_status_bar(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> i
                 .gap_3()
                 .child(
                     div()
+                        .id("status-project-btn")
+                        .cursor_pointer()
                         .flex()
                         .items_center()
                         .gap_1p5()
+                        .px_1()
+                        .py(px(1.0))
+                        .rounded_sm()
+                        .hover(|s| s.bg(t.secondary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_tab = ActiveTab::Projects;
+                            cx.notify();
+                        }))
                         .child(div().size(px(6.0)).rounded_full().bg(if view.dirty {
                             rgb(0xf59e0b)
+                        } else if view.project_path.is_none() {
+                            rgb(0xfbbf24)
                         } else {
                             rgb(0x10b981)
                         }))
-                        .child(div().max_w(px(160.0)).truncate().child(file_label)),
+                        .child(div().max_w(px(210.0)).truncate().child(file_label)),
                 )
                 .child(
                     div()
@@ -95,6 +125,7 @@ pub fn render_status_bar(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> i
                         .hover(|s| s.opacity(0.8))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.active_tab = ActiveTab::Projects;
+                            this.project_detail_tab = crate::ui::ProjectDetailTab::Versions;
                             cx.notify();
                         }))
                         .child(format!(

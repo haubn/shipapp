@@ -26,13 +26,14 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
     let can_redo = view.history.can_redo();
     let view_entity = cx.entity();
 
-    let project_title = view
-        .project_path
-        .as_ref()
-        .and_then(|p| p.file_stem())
-        .and_then(|s| s.to_str())
-        .unwrap_or(&view.project.app_name)
-        .to_string();
+    let project_title = {
+        let trimmed = view.project.app_name.trim();
+        if trimmed.is_empty() {
+            lang.pick("Dự án chưa đặt tên", "Untitled App").to_string()
+        } else {
+            trimmed.to_string()
+        }
+    };
 
     let nav = div()
         .flex()
@@ -513,20 +514,32 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                         .map(|v| (v.version.clone(), v.build_number.clone(), v.status))
                         .collect();
                     let active_ver_hdr = view.project.app_version.clone();
-                    let projects_list: Vec<(String, String, String, String)> = view
+                    let projects_list: Vec<(String, String, String, String, bool, bool)> = view
                         .workspace
                         .sorted_projects()
                         .into_iter()
                         .take(8)
                         .map(|p| {
+                            let has_key = shipapp_mcp::has_project_encrypted_vault(&p.path);
+                            let missing = !p.path.is_file();
                             (
                                 p.id.clone(),
                                 p.app_name.clone(),
                                 p.bundle_id.clone(),
                                 p.active_version.clone(),
+                                has_key,
+                                missing,
                             )
                         })
                         .collect();
+                    let is_scratch_project = view.project_path.is_none();
+                    let header_subtitle = if is_scratch_project {
+                        lang.pick("Bản tạm chưa lưu", "Unsaved scratch").to_string()
+                    } else if !view.project.bundle_id.trim().is_empty() {
+                        view.project.bundle_id.trim().to_string()
+                    } else {
+                        "ShipApp Studio".to_string()
+                    };
                     let cur_proj_path = view.project_path.as_ref().map(|p| {
                         std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())
                     });
@@ -557,7 +570,9 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                                     div()
                                                         .text_sm()
                                                         .font_weight(FontWeight::BOLD)
-                                                        .child("ShipApp"),
+                                                        .max_w(px(150.0))
+                                                        .truncate()
+                                                        .child(project_title),
                                                 )
                                                 .child(badge_tag(
                                                     format!("v{active_ver_hdr}"),
@@ -582,10 +597,14 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                         .child(
                                             div()
                                                 .text_size(px(10.0))
-                                                .text_color(t.muted_foreground)
-                                                .max_w(px(160.0))
+                                                .text_color(if is_scratch_project {
+                                                    rgb(0xfbbf24).into()
+                                                } else {
+                                                    t.muted_foreground
+                                                })
+                                                .max_w(px(190.0))
                                                 .truncate()
-                                                .child(project_title),
+                                                .child(header_subtitle),
                                         ),
                                 ),
                         )
@@ -669,7 +688,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                     )
                             });
 
-                            let proj_items = projects_list.iter().map(|(id, name, bundle, ver)| {
+                            let proj_items = projects_list.iter().map(|(id, name, bundle, ver, has_key, missing)| {
                                 let is_cur = cur_ws_id.as_deref() == Some(id.as_str());
                                 let id_sel = id.clone();
                                 let view_sel = view_for_pv.clone();
@@ -727,18 +746,41 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                                 )
                                             }),
                                     )
-                                    .child(badge_tag(
-                                        format!("v{ver}"),
-                                        accent_violet_soft(dark),
-                                        accent_violet_text(dark),
-                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .flex_shrink_0()
+                                            .when(*missing, |d| {
+                                                d.child(badge_tag(
+                                                    "MISSING",
+                                                    rgba(0xef44442c).into(),
+                                                    rgb(0xf87171).into(),
+                                                ))
+                                            })
+                                            .when(*has_key && !*missing, |d| {
+                                                d.child(badge_tag(
+                                                    "KEY",
+                                                    rgba(0x10b98126).into(),
+                                                    rgb(0x34d399).into(),
+                                                ))
+                                            })
+                                            .child(badge_tag(
+                                                format!("v{ver}"),
+                                                accent_violet_soft(dark),
+                                                accent_violet_text(dark),
+                                            )),
+                                    )
                             });
 
                             let view_mgr = view_for_pv.clone();
                             let pop_mgr = pop_weak.clone();
+                            let view_new = view_for_pv.clone();
+                            let pop_new = pop_weak.clone();
 
                             div()
-                                .w(px(280.0))
+                                .w(px(310.0))
                                 .flex()
                                 .flex_col()
                                 .gap_1p5()
@@ -774,37 +816,72 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                                 .child(div().h(px(1.0)).w_full().bg(border_col).my_0p5())
                                 .child(
                                     div()
-                                        .id("pop-manage-projects")
-                                        .cursor_pointer()
                                         .flex()
                                         .items_center()
-                                        .justify_center()
                                         .gap_1p5()
-                                        .px_2()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .bg(accent_violet_soft(dark))
-                                        .text_color(accent_violet_text(dark))
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .hover(|s| s.opacity(0.85))
-                                        .on_click(move |_, window, cx| {
-                                            view_mgr.update(cx, |this, cx| {
-                                                this.active_tab = ActiveTab::Projects;
-                                                cx.notify();
-                                            });
-                                            let _ =
-                                                pop_mgr.update(cx, |st, cx| st.dismiss(window, cx));
-                                        })
-                                        .child(ui_icon(
-                                            "icons/folders.svg",
-                                            12.0,
-                                            accent_violet_text(dark),
-                                        ))
-                                        .child(lang.pick(
-                                            "Quản lý dự án & phiên bản…",
-                                            "Manage Projects & Versions…",
-                                        )),
+                                        .child(
+                                            div()
+                                                .id("pop-new-project")
+                                                .flex_1()
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(accent_violet())
+                                                .text_color(rgb(0xffffff))
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .hover(|s| s.opacity(0.9))
+                                                .on_click(move |_, window, cx| {
+                                                    view_new.update(cx, |this, cx| {
+                                                        this.open_create_project_modal(window, cx);
+                                                    });
+                                                    let _ = pop_new
+                                                        .update(cx, |st, cx| st.dismiss(window, cx));
+                                                })
+                                                .child(ui_icon(
+                                                    "icons/folder-plus.svg",
+                                                    12.0,
+                                                    rgb(0xffffff).into(),
+                                                ))
+                                                .child(lang.pick("Dự án mới…", "New Project…")),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("pop-manage-projects")
+                                                .flex_1()
+                                                .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap_1()
+                                                .px_2()
+                                                .py_1p5()
+                                                .rounded_md()
+                                                .bg(accent_violet_soft(dark))
+                                                .text_color(accent_violet_text(dark))
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .hover(|s| s.opacity(0.85))
+                                                .on_click(move |_, window, cx| {
+                                                    view_mgr.update(cx, |this, cx| {
+                                                        this.active_tab = ActiveTab::Projects;
+                                                        cx.notify();
+                                                    });
+                                                    let _ = pop_mgr
+                                                        .update(cx, |st, cx| st.dismiss(window, cx));
+                                                })
+                                                .child(ui_icon(
+                                                    "icons/folders.svg",
+                                                    12.0,
+                                                    accent_violet_text(dark),
+                                                ))
+                                                .child(lang.pick("Quản lý…", "Manage…")),
+                                        ),
                                 )
                         })
                 })
@@ -866,7 +943,7 @@ pub fn render_header(view: &ShipAppView, cx: &mut Context<ShipAppView>) -> impl 
                         "icons/file-plus.svg",
                         false,
                         false,
-                        tr(lang, TextKey::ActionNew),
+                        lang.pick("Tạo dự án mới", "New Project"),
                         Some(Box::new(NewAction)),
                         dark,
                         cx,

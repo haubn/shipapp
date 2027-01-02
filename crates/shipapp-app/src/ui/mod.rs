@@ -103,6 +103,31 @@ pub enum McpSyncPlatform {
     AppStore,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProjectDetailTab {
+    #[default]
+    Overview,
+    Versions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProjectModalMode {
+    CreateProject,
+    DuplicateProject {
+        source_id: String,
+        source_name: String,
+    },
+    ConfirmDeleteProject {
+        id: String,
+        app_name: String,
+        is_managed: bool,
+        has_mcp_vault: bool,
+    },
+    ConfirmDeleteVersion {
+        version: String,
+    },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftRailTab {
     Slides,
@@ -275,8 +300,20 @@ pub struct ShipAppView {
     // Multi-project workspace & per-app version state
     pub workspace: shipapp_core::ProjectWorkspace,
     pub project_search_query: String,
+    pub project_detail_tab: ProjectDetailTab,
+    pub project_sort_order: shipapp_core::ProjectSortOrder,
+    pub project_modal: Option<ProjectModalMode>,
     pub proj_new_locale: String,
+    pub proj_new_platforms: shipapp_core::ProjectPlatformPreset,
+    pub proj_new_template: shipapp_core::ProjectInitTemplate,
+    pub proj_new_custom_dir: Option<PathBuf>,
+    pub proj_new_open_after_create: bool,
+    pub proj_new_show_all_locales: bool,
+    pub proj_delete_files_on_disk: bool,
+    pub proj_delete_mcp_vault: bool,
     pub ver_clone_source: Option<String>,
+    pub ver_show_create_panel: bool,
+    pub ver_editing_version: Option<String>,
     pub project_mgr_status: Option<String>,
     pub project_mgr_error: Option<String>,
 
@@ -360,9 +397,12 @@ pub struct ShipAppView {
     pub proj_new_bundle_input: Entity<InputState>,
     pub proj_new_ver_input: Entity<InputState>,
     pub proj_new_build_input: Entity<InputState>,
+    pub proj_dup_name_input: Entity<InputState>,
+    pub proj_dup_bundle_input: Entity<InputState>,
     pub ver_new_name_input: Entity<InputState>,
     pub ver_new_build_input: Entity<InputState>,
     pub ver_new_notes_input: Entity<TextareaState>,
+    pub ver_edit_name_input: Entity<InputState>,
     pub ver_edit_build_input: Entity<InputState>,
     pub ver_edit_apple_id_input: Entity<InputState>,
     pub ver_edit_play_track_input: Entity<InputState>,
@@ -634,6 +674,8 @@ impl ShipAppView {
         let proj_new_bundle_input = mk_input(window, cx, "com.example.fitpulse");
         let proj_new_ver_input = mk_input(window, cx, "1.0.0");
         let proj_new_build_input = mk_input(window, cx, "1");
+        let proj_dup_name_input = mk_input(window, cx, "e.g. FitPulse Copy");
+        let proj_dup_bundle_input = mk_input(window, cx, "com.example.fitpulsecopy");
         let ver_new_name_input = mk_input(window, cx, "1.1.0");
         let ver_new_build_input = mk_input(window, cx, "2");
         let ver_new_notes_input = mk_textarea(
@@ -642,6 +684,7 @@ impl ShipAppView {
             initial_lang.pick("Tóm tắt thay đổi của phiên bản…", "Summary of release changes…"),
             2,
         );
+        let ver_edit_name_input = mk_input(window, cx, "1.0.0");
         let ver_edit_build_input = mk_input(window, cx, "1");
         let ver_edit_apple_id_input = mk_input(
             window,
@@ -1261,6 +1304,12 @@ impl ShipAppView {
             this.project_search_query = val;
             cx.notify();
         }));
+        subscriptions.push(sub_input(&proj_new_name_input, cx, |_this, _val, cx| {
+            cx.notify();
+        }));
+        subscriptions.push(sub_input(&proj_new_bundle_input, cx, |_this, _val, cx| {
+            cx.notify();
+        }));
 
         let built_in = built_in_templates();
         let user_tpls = load_user_templates();
@@ -1458,8 +1507,20 @@ impl ShipAppView {
             mcp_apple_versions: Vec::new(),
             workspace,
             project_search_query: String::new(),
+            project_detail_tab: ProjectDetailTab::Overview,
+            project_sort_order: shipapp_core::ProjectSortOrder::PinnedFirst,
+            project_modal: None,
             proj_new_locale: "en-US".to_string(),
+            proj_new_platforms: shipapp_core::ProjectPlatformPreset::Both,
+            proj_new_template: shipapp_core::ProjectInitTemplate::StarterCopy,
+            proj_new_custom_dir: None,
+            proj_new_open_after_create: true,
+            proj_new_show_all_locales: false,
+            proj_delete_files_on_disk: false,
+            proj_delete_mcp_vault: true,
             ver_clone_source: None,
+            ver_show_create_panel: false,
+            ver_editing_version: None,
             project_mgr_status: None,
             project_mgr_error: None,
             syncing_inputs: false,
@@ -1539,9 +1600,12 @@ impl ShipAppView {
             proj_new_bundle_input,
             proj_new_ver_input,
             proj_new_build_input,
+            proj_dup_name_input,
+            proj_dup_bundle_input,
             ver_new_name_input,
             ver_new_build_input,
             ver_new_notes_input,
+            ver_edit_name_input,
             ver_edit_build_input,
             ver_edit_apple_id_input,
             ver_edit_play_track_input,
@@ -2020,19 +2084,37 @@ impl ShipAppView {
         .detach();
     }
 
-    pub fn action_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.project = ShipProject::demo_project();
-        self.project_path = None;
+    pub fn reset_transient_project_state(&mut self) {
         self.selected_slide = 0;
+        self.selected_overlay = None;
+        self.active_drag_target = None;
+        self.drag_undo_recorded = false;
+        self.drag_start_pointer = None;
+        self.snap_guide_x = None;
+        self.snap_guide_y = None;
         self.history.clear();
         self.dirty = false;
         self.last_export_summary = None;
-        self.sync_controls_from_model(window, cx);
-        self.reload_mcp_vault_for_active_project(window, cx);
-        self.refresh_validation(cx);
-        self.schedule_render_all(cx);
-        let msg = self.ui_lang.pick("Đã tạo dự án mẫu mới", "Created new demo project");
-        window.push_notification(Notification::success(msg), cx);
+        self.export_error = None;
+        self.ver_clone_source = None;
+        self.ver_show_create_panel = false;
+        self.ver_editing_version = None;
+        self.project_modal = None;
+        self.mcp_apple_versions.clear();
+        self.mcp_sync_last_report = None;
+        if !self.mcp_sync_busy {
+            self.mcp_process = shipapp_mcp::McpProcessSnapshot::default();
+            if let Ok(mut tracker) = self.mcp_process_shared.lock() {
+                *tracker = shipapp_mcp::McpProcessTracker::idle();
+            }
+        }
+        if let Ok(mut eng) = self.engine.lock() {
+            eng.clear_image_cache();
+        }
+    }
+
+    pub fn action_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_create_project_modal(window, cx);
     }
 
     pub fn action_open_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2054,24 +2136,18 @@ impl ShipAppView {
                 match load_project(&path) {
                     Ok(proj) => {
                         let _ = this.update(cx, |view, cx| {
+                            view.autosave_current_if_dirty();
+                            view.reset_transient_project_state();
                             view.project = proj;
                             view.project_path = Some(path.clone());
-                            view.selected_slide = 0;
-                            view.history.clear();
-                            view.dirty = false;
                             view.sync_workspace_for_current_project();
-                            if let Ok(mut eng) = view.engine.lock() {
-                                eng.clear_image_cache();
-                            }
                             let _ = win_handle.update(cx, |_, window, cx| {
                                 view.sync_controls_from_model(window, cx);
                                 view.reload_mcp_vault_for_active_project(window, cx);
                                 let msg = format!(
                                     "{}: {}",
                                     view.ui_lang.pick("Đã mở", "Opened"),
-                                    path.file_name()
-                                        .and_then(|s| s.to_str())
-                                        .unwrap_or("project")
+                                    view.project.app_name
                                 );
                                 window.push_notification(Notification::success(msg), cx);
                             });
@@ -2119,7 +2195,10 @@ impl ShipAppView {
     }
 
     pub fn action_save_project_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = self.project_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = self
+            .project_dir()
+            .or_else(shipapp_core::managed_projects_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
         let suggested = format!("{}.shipapp.json", self.project.app_slug());
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         let win_handle = window.window_handle();

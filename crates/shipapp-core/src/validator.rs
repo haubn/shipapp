@@ -98,172 +98,179 @@ pub fn validate_project(project: &ShipProject, project_dir: Option<&Path>) -> Va
             detail_vi: "Cần ít nhất 1 slide để xuất cho App Store và ít nhất 2 slide cho Google Play.".into(),
             detail_en: "At least 1 slide is required for App Store and 2 for Google Play.".into(),
         });
-    } else if slide_count > 10 {
-        items.push(ValidationItem {
-            code: "APP_STORE_TOO_MANY_SLIDES".into(),
-            severity: ValidationSeverity::Error,
-            platform: Some(StorePlatform::AppStore),
-            title_vi: format!("App Store vượt giới hạn ảnh ({slide_count}/10)"),
-            title_en: format!("App Store screenshot limit exceeded ({slide_count}/10)"),
-            detail_vi: "App Store Connect chỉ cho phép tối đa 10 ảnh mỗi kích thước thiết bị.".into(),
-            detail_en: "App Store Connect allows at most 10 screenshots per device size.".into(),
-        });
-    } else {
-        items.push(ValidationItem {
-            code: "APP_STORE_SLIDE_COUNT".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::AppStore),
-            title_vi: format!("Số lượng ảnh App Store hợp lệ ({slide_count}/10)"),
-            title_en: format!("App Store slide count valid ({slide_count}/10)"),
-            detail_vi: "Đáp ứng chuẩn 1–10 ảnh mỗi kích thước màn hình.".into(),
-            detail_en: "Meets the 1–10 screenshot limit per display size.".into(),
-        });
-    }
-
-    // App Store required iPhone target (2026: 6.3" 1206×2622 or 6.9" 1320×2868)
-    let has_ios_primary = project.is_target_enabled(DeviceTarget::IosPhone63)
-        || project.is_target_enabled(DeviceTarget::IosPhone69);
-    if has_ios_primary {
-        items.push(ValidationItem {
-            code: "IOS_REQUIRED_TARGET".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::AppStore),
-            title_vi: "Đã bật kích thước iPhone chuẩn 2026".into(),
-            title_en: "Required 2026 iPhone target enabled".into(),
-            detail_vi: "App Store Connect yêu cầu bộ iPhone 6.3\" (1206×2622) hoặc 6.9\" (1320×2868).".into(),
-            detail_en: "App Store Connect accepts iPhone 6.3\" (1206×2622) or 6.9\" (1320×2868).".into(),
-        });
-    } else {
-        items.push(ValidationItem {
-            code: "IOS_MISSING_REQUIRED_TARGET".into(),
-            severity: ValidationSeverity::Error,
-            platform: Some(StorePlatform::AppStore),
-            title_vi: "Thiếu kích thước iPhone bắt buộc".into(),
-            title_en: "Missing required iPhone target".into(),
-            detail_vi: "Hãy bật ít nhất iPhone 6.3\" (1206×2622) hoặc iPhone 6.9\" (1320×2868).".into(),
-            detail_en: "Enable iPhone 6.3\" (1206×2622) or iPhone 6.9\" (1320×2868).".into(),
-        });
-    }
-
-    // App Store icon alpha flattening
-    if project.export.include_app_store_icon {
-        if project.icon.flatten_alpha_for_app_store {
+    } else if project.target_platforms.includes_app_store() {
+        if slide_count > 10 {
             items.push(ValidationItem {
-                code: "IOS_ICON_NO_ALPHA".into(),
-                severity: ValidationSeverity::Pass,
+                code: "APP_STORE_TOO_MANY_SLIDES".into(),
+                severity: ValidationSeverity::Error,
                 platform: Some(StorePlatform::AppStore),
-                title_vi: "App Store Icon 1024×1024 không có kênh alpha".into(),
-                title_en: "App Store 1024×1024 Icon has no alpha".into(),
-                detail_vi: "Sẽ xuất định dạng PNG 24-bit RGB chuẩn Xcode / App Store Connect.".into(),
-                detail_en: "Exported as opaque 24-bit RGB PNG per App Store Connect rules.".into(),
+                title_vi: format!("App Store vượt giới hạn ảnh ({slide_count}/10)"),
+                title_en: format!("App Store screenshot limit exceeded ({slide_count}/10)"),
+                detail_vi: "App Store Connect chỉ cho phép tối đa 10 ảnh mỗi kích thước thiết bị.".into(),
+                detail_en: "App Store Connect allows at most 10 screenshots per device size.".into(),
             });
         } else {
             items.push(ValidationItem {
-                code: "IOS_ICON_ALPHA_WARN".into(),
-                severity: ValidationSeverity::Warning,
+                code: "APP_STORE_SLIDE_COUNT".into(),
+                severity: ValidationSeverity::Pass,
                 platform: Some(StorePlatform::AppStore),
-                title_vi: "Chưa bật làm phẳng alpha cho App Store Icon".into(),
-                title_en: "Alpha flattening disabled for App Store Icon".into(),
-                detail_vi: "App Store từ chối icon 1024×1024 có kênh trong suốt (alpha).".into(),
-                detail_en: "App Store rejects 1024×1024 icons containing alpha transparency.".into(),
+                title_vi: format!("Số lượng ảnh App Store hợp lệ ({slide_count}/10)"),
+                title_en: format!("App Store slide count valid ({slide_count}/10)"),
+                detail_vi: "Đáp ứng chuẩn 1–10 ảnh mỗi kích thước màn hình.".into(),
+                detail_en: "Meets the 1–10 screenshot limit per display size.".into(),
             });
         }
     }
 
+    // App Store checks
+    if project.target_platforms.includes_app_store() {
+        // App Store required iPhone target (2026: 6.3" 1206×2622 or 6.9" 1320×2868)
+        let has_ios_primary = project.is_target_enabled(DeviceTarget::IosPhone63)
+            || project.is_target_enabled(DeviceTarget::IosPhone69);
+        if has_ios_primary {
+            items.push(ValidationItem {
+                code: "IOS_REQUIRED_TARGET".into(),
+                severity: ValidationSeverity::Pass,
+                platform: Some(StorePlatform::AppStore),
+                title_vi: "Đã bật kích thước iPhone chuẩn 2026".into(),
+                title_en: "Required 2026 iPhone target enabled".into(),
+                detail_vi: "App Store Connect yêu cầu bộ iPhone 6.3\" (1206×2622) hoặc 6.9\" (1320×2868).".into(),
+                detail_en: "App Store Connect accepts iPhone 6.3\" (1206×2622) or 6.9\" (1320×2868).".into(),
+            });
+        } else {
+            items.push(ValidationItem {
+                code: "IOS_MISSING_REQUIRED_TARGET".into(),
+                severity: ValidationSeverity::Error,
+                platform: Some(StorePlatform::AppStore),
+                title_vi: "Thiếu kích thước iPhone bắt buộc".into(),
+                title_en: "Missing required iPhone target".into(),
+                detail_vi: "Hãy bật ít nhất iPhone 6.3\" (1206×2622) hoặc iPhone 6.9\" (1320×2868).".into(),
+                detail_en: "Enable iPhone 6.3\" (1206×2622) or iPhone 6.9\" (1320×2868).".into(),
+            });
+        }
+
+        // App Store icon alpha flattening
+        if project.export.include_app_store_icon {
+            if project.icon.flatten_alpha_for_app_store {
+                items.push(ValidationItem {
+                    code: "IOS_ICON_NO_ALPHA".into(),
+                    severity: ValidationSeverity::Pass,
+                    platform: Some(StorePlatform::AppStore),
+                    title_vi: "App Store Icon 1024×1024 không có kênh alpha".into(),
+                    title_en: "App Store 1024×1024 Icon has no alpha".into(),
+                    detail_vi: "Sẽ xuất định dạng PNG 24-bit RGB chuẩn Xcode / App Store Connect.".into(),
+                    detail_en: "Exported as opaque 24-bit RGB PNG per App Store Connect rules.".into(),
+                });
+            } else {
+                items.push(ValidationItem {
+                    code: "IOS_ICON_ALPHA_WARN".into(),
+                    severity: ValidationSeverity::Warning,
+                    platform: Some(StorePlatform::AppStore),
+                    title_vi: "Chưa bật làm phẳng alpha cho App Store Icon".into(),
+                    title_en: "Alpha flattening disabled for App Store Icon".into(),
+                    detail_vi: "App Store từ chối icon 1024×1024 có kênh trong suốt (alpha).".into(),
+                    detail_en: "App Store rejects 1024×1024 icons containing alpha transparency.".into(),
+                });
+            }
+        }
+    }
+
     // Google Play checks
-    if project.is_target_enabled(DeviceTarget::PlayPhonePortrait) {
-        items.push(ValidationItem {
-            code: "PLAY_REQUIRED_TARGET".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Đã bật Google Play Phone 1080×1920".into(),
-            title_en: "Google Play Phone 1080×1920 enabled".into(),
-            detail_vi: "Tỉ lệ 9:16, xuất PNG 24-bit không alpha, giới hạn <= 8 MB.".into(),
-            detail_en: "9:16 aspect, 24-bit RGB PNG without alpha, <= 8 MB limit.".into(),
-        });
-    } else {
-        items.push(ValidationItem {
-            code: "PLAY_MISSING_PHONE".into(),
-            severity: ValidationSeverity::Error,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Thiếu ảnh Google Play Phone (1080×1920)".into(),
-            title_en: "Missing Google Play Phone target (1080×1920)".into(),
-            detail_vi: "Google Play Console yêu cầu ít nhất 2 ảnh chụp màn hình điện thoại.".into(),
-            detail_en: "Google Play Console requires at least 2 phone screenshots.".into(),
-        });
-    }
+    if project.target_platforms.includes_google_play() {
+        if project.is_target_enabled(DeviceTarget::PlayPhonePortrait) {
+            items.push(ValidationItem {
+                code: "PLAY_REQUIRED_TARGET".into(),
+                severity: ValidationSeverity::Pass,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Đã bật Google Play Phone 1080×1920".into(),
+                title_en: "Google Play Phone 1080×1920 enabled".into(),
+                detail_vi: "Tỉ lệ 9:16, xuất PNG 24-bit không alpha, giới hạn <= 8 MB.".into(),
+                detail_en: "9:16 aspect, 24-bit RGB PNG without alpha, <= 8 MB limit.".into(),
+            });
+        } else {
+            items.push(ValidationItem {
+                code: "PLAY_MISSING_PHONE".into(),
+                severity: ValidationSeverity::Error,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Thiếu ảnh Google Play Phone (1080×1920)".into(),
+                title_en: "Missing Google Play Phone target (1080×1920)".into(),
+                detail_vi: "Google Play Console yêu cầu ít nhất 2 ảnh chụp màn hình điện thoại.".into(),
+                detail_en: "Google Play Console requires at least 2 phone screenshots.".into(),
+            });
+        }
 
-    if (2..=8).contains(&slide_count) {
-        items.push(ValidationItem {
-            code: "PLAY_SLIDE_COUNT".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: format!("Số lượng ảnh Google Play hợp lệ ({slide_count}/8)"),
-            title_en: format!("Google Play slide count valid ({slide_count}/8)"),
-            detail_vi: "Đáp ứng khuyến nghị 2–8 ảnh mỗi loại thiết bị.".into(),
-            detail_en: "Meets Google Play's 2–8 screenshots guideline per device.".into(),
-        });
-    } else if slide_count == 1 || slide_count > 8 {
-        items.push(ValidationItem {
-            code: "PLAY_SLIDE_COUNT_WARN".into(),
-            severity: ValidationSeverity::Warning,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: format!("Số lượng ảnh Google Play ngoài chuẩn 2–8 ({slide_count})"),
-            title_en: format!("Google Play slide count outside 2–8 ({slide_count})"),
-            detail_vi: "Google Play yêu cầu 2–8 ảnh điện thoại; exporter sẽ lấy tối đa 8 ảnh đầu cho thư mục Fastlane supply.".into(),
-            detail_en: "Google Play expects 2–8 phone screenshots; Fastlane supply export uses the first 8.".into(),
-        });
-    }
+        if (2..=8).contains(&slide_count) {
+            items.push(ValidationItem {
+                code: "PLAY_SLIDE_COUNT".into(),
+                severity: ValidationSeverity::Pass,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: format!("Số lượng ảnh Google Play hợp lệ ({slide_count}/8)"),
+                title_en: format!("Google Play slide count valid ({slide_count}/8)"),
+                detail_vi: "Đáp ứng khuyến nghị 2–8 ảnh mỗi loại thiết bị.".into(),
+                detail_en: "Meets Google Play's 2–8 screenshots guideline per device.".into(),
+            });
+        } else if slide_count == 1 || slide_count > 8 {
+            items.push(ValidationItem {
+                code: "PLAY_SLIDE_COUNT_WARN".into(),
+                severity: ValidationSeverity::Warning,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: format!("Số lượng ảnh Google Play ngoài chuẩn 2–8 ({slide_count})"),
+                title_en: format!("Google Play slide count outside 2–8 ({slide_count})"),
+                detail_vi: "Google Play yêu cầu 2–8 ảnh điện thoại; exporter sẽ lấy tối đa 8 ảnh đầu cho thư mục Fastlane supply.".into(),
+                detail_en: "Google Play expects 2–8 phone screenshots; Fastlane supply export uses the first 8.".into(),
+            });
+        }
 
-    if project.export.include_feature_graphic {
-        items.push(ValidationItem {
-            code: "PLAY_FEATURE_GRAPHIC".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Sẽ xuất Feature Graphic 1024×500 (không alpha)".into(),
-            title_en: "Feature Graphic 1024×500 enabled (no alpha)".into(),
-            detail_vi: "Đường lưới vùng an toàn tự động ẩn khi xuất file thật.".into(),
-            detail_en: "Safe-zone guide lines are automatically excluded on export.".into(),
-        });
-    } else {
-        items.push(ValidationItem {
-            code: "PLAY_FEATURE_GRAPHIC_MISSING".into(),
-            severity: ValidationSeverity::Warning,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Chưa bật xuất Feature Graphic 1024×500".into(),
-            title_en: "Feature Graphic 1024×500 disabled".into(),
-            detail_vi: "Google Play bắt buộc có Feature Graphic để phát hành Store Listing.".into(),
-            detail_en: "Google Play requires a Feature Graphic to publish a store listing.".into(),
-        });
-    }
+        if project.export.include_feature_graphic {
+            items.push(ValidationItem {
+                code: "PLAY_FEATURE_GRAPHIC".into(),
+                severity: ValidationSeverity::Pass,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Sẽ xuất Feature Graphic 1024×500 (không alpha)".into(),
+                title_en: "Feature Graphic 1024×500 enabled (no alpha)".into(),
+                detail_vi: "Đường lưới vùng an toàn tự động ẩn khi xuất file thật.".into(),
+                detail_en: "Safe-zone guide lines are automatically excluded on export.".into(),
+            });
+        } else {
+            items.push(ValidationItem {
+                code: "PLAY_FEATURE_GRAPHIC_MISSING".into(),
+                severity: ValidationSeverity::Warning,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Chưa bật xuất Feature Graphic 1024×500".into(),
+                title_en: "Feature Graphic 1024×500 disabled".into(),
+                detail_vi: "Google Play bắt buộc có Feature Graphic để phát hành Store Listing.".into(),
+                detail_en: "Google Play requires a Feature Graphic to publish a store listing.".into(),
+            });
+        }
 
-    if project.export.include_google_play_icon {
-        items.push(ValidationItem {
-            code: "PLAY_ICON_OK".into(),
-            severity: ValidationSeverity::Pass,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Sẽ xuất Google Play Icon 512×512 (RGBA <= 1024 KB)".into(),
-            title_en: "Google Play 512×512 Icon enabled (RGBA <= 1024 KB)".into(),
-            detail_vi: "Đúng chuẩn 32-bit PNG có alpha và kiểm tra dung lượng sau xuất.".into(),
-            detail_en: "32-bit PNG with alpha; size checked automatically after export.".into(),
-        });
-    }
+        if project.export.include_google_play_icon {
+            items.push(ValidationItem {
+                code: "PLAY_ICON_OK".into(),
+                severity: ValidationSeverity::Pass,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Sẽ xuất Google Play Icon 512×512 (RGBA <= 1024 KB)".into(),
+                title_en: "Google Play 512×512 Icon enabled (RGBA <= 1024 KB)".into(),
+                detail_vi: "Đúng chuẩn 32-bit PNG có alpha và kiểm tra dung lượng sau xuất.".into(),
+                detail_en: "32-bit PNG with alpha; size checked automatically after export.".into(),
+            });
+        }
 
-    // Play frameless recommendation
-    let any_framed = project
-        .slides
-        .iter()
-        .any(|s| s.device_frame != DeviceFrameStyle::Frameless);
-    if any_framed && !project.export.google_play_frameless_override {
-        items.push(ValidationItem {
-            code: "PLAY_FRAME_TIP".into(),
-            severity: ValidationSeverity::Warning,
-            platform: Some(StorePlatform::GooglePlay),
-            title_vi: "Mẹo Google Play: nên cân nhắc chế độ không khung".into(),
-            title_en: "Google Play tip: consider frameless screenshots".into(),
-            detail_vi: "Một số kiểm duyệt Play khuyến khích ảnh UI thực tế ít khung máy. Bật tùy chọn 'Google Play: bỏ khung máy' nếu cần.".into(),
-            detail_en: "Google Play guidelines favor clean UI screenshots. Enable 'Google Play: frameless override' if needed.".into(),
-        });
+        // Play frameless recommendation
+        let any_framed = project
+            .slides
+            .iter()
+            .any(|s| s.device_frame != DeviceFrameStyle::Frameless);
+        if any_framed && !project.export.google_play_frameless_override {
+            items.push(ValidationItem {
+                code: "PLAY_FRAME_TIP".into(),
+                severity: ValidationSeverity::Warning,
+                platform: Some(StorePlatform::GooglePlay),
+                title_vi: "Mẹo Google Play: nên cân nhắc chế độ không khung".into(),
+                title_en: "Google Play tip: consider frameless screenshots".into(),
+                detail_vi: "Một số kiểm duyệt Play khuyến khích ảnh UI thực tế ít khung máy. Bật tùy chọn 'Google Play: bỏ khung máy' nếu cần.".into(),
+                detail_en: "Google Play guidelines favor clean UI screenshots. Enable 'Google Play: frameless override' if needed.".into(),
+            });
+        }
     }
 
     // Asset file checks & placeholder detection

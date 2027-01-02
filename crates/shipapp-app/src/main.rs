@@ -1654,13 +1654,15 @@ fn run_projects_cli(action: ProjectCommands) -> Result<()> {
         } => {
             let mut ws = shipapp_core::load_workspace();
             let rec = if let Some(path) = out {
-                let mut proj = ShipProject::demo_project_for_locale(&locale);
-                proj.app_name = name;
-                proj.bundle_id = bundle_id;
-                proj.app_version = version;
-                proj.build_number = build;
-                proj.ensure_active_version_entry();
-                proj.sync_active_to_versions();
+                let proj = ShipProject::new_configured(
+                    &name,
+                    &bundle_id,
+                    &version,
+                    &build,
+                    &locale,
+                    shipapp_core::ProjectPlatformPreset::Both,
+                    shipapp_core::ProjectInitTemplate::StarterCopy,
+                );
                 save_project(&path, &proj)?;
                 ws.register_or_update_project(&path, &proj)
             } else {

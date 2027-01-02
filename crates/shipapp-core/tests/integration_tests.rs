@@ -844,4 +844,206 @@ fn multi_project_workspace_and_app_version_management() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn project_creation_presets_workspace_lifecycle_and_safe_delete() {
+    use shipapp_core::{
+        CreateProjectOptions, ProjectInitTemplate, ProjectPlatformPreset, ProjectSortOrder,
+        ProjectWorkspace, is_managed_path, is_valid_bundle_id, suggest_bundle_id,
+    };
 
+    assert_eq!(suggest_bundle_id("FitPulse Pro"), "com.example.fitpulsepro");
+    assert!(is_valid_bundle_id("com.example.fitpulse"));
+    assert!(!is_valid_bundle_id("fitpulse"));
+    assert!(!is_valid_bundle_id("com.bad id.app"));
+
+    let dir = temp_test_dir("proj_presets_lifecycle");
+    let root_dir = dir.join("managed");
+    let ext_dir = dir.join("external");
+    fs::create_dir_all(&root_dir).unwrap();
+    fs::create_dir_all(&ext_dir).unwrap();
+
+    let mut ws = ProjectWorkspace::default();
+
+    // 1. StarterCopy replaces hardcoded "ShipApp Studio" with real app_name in feature graphic.
+    let (starter_rec, starter_proj) = ws
+        .create_project_with_options(
+            &root_dir,
+            &CreateProjectOptions {
+                app_name: "AquaTrack".into(),
+                bundle_id: "".into(),
+                version: "1.0.0".into(),
+                build_number: "1".into(),
+                primary_locale: "vi".into(),
+                platforms: ProjectPlatformPreset::Both,
+                init_template: ProjectInitTemplate::StarterCopy,
+                custom_dir: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(starter_proj.bundle_id, "com.example.aquatrack");
+    assert_eq!(starter_rec.platforms, ProjectPlatformPreset::Both);
+    for (loc, fg) in &starter_proj.feature_graphic.texts {
+        assert!(
+            fg.headline.contains("AquaTrack"),
+            "feature_graphic[{loc}] missing AquaTrack: {}",
+            fg.headline
+        );
+        assert!(
+            !fg.headline.contains("ShipApp Studio"),
+            "feature_graphic[{loc}] still contains hardcoded ShipApp Studio: {}",
+            fg.headline
+        );
+    }
+
+    // 2. BlankMinimal + AppStoreOnly => 1 slide, iOS-only targets, 0 validation errors.
+    let (ios_rec, ios_proj) = ws
+        .create_project_with_options(
+            &root_dir,
+            &CreateProjectOptions {
+                app_name: "ZenCam".into(),
+                bundle_id: "com.zen.cam".into(),
+                version: "2.0.0".into(),
+                build_number: "10".into(),
+                primary_locale: "en-US".into(),
+                platforms: ProjectPlatformPreset::AppStoreOnly,
+                init_template: ProjectInitTemplate::BlankMinimal,
+                custom_dir: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(ios_proj.slides.len(), 1);
+    assert_eq!(ios_proj.locales.len(), 1);
+    assert_eq!(ios_proj.target_platforms, ProjectPlatformPreset::AppStoreOnly);
+    assert!(ios_proj.enabled_targets.contains(&DeviceTarget::IosPhone63));
+    assert!(!ios_proj.enabled_targets.contains(&DeviceTarget::PlayPhonePortrait));
+    assert!(!ios_proj.export.include_google_play_icon);
+    let ios_report = validate_project(&ios_proj, ios_rec.path.parent());
+    assert_eq!(ios_report.error_count(), 0);
+    assert!(!ios_report.items.iter().any(|i| i.code == "PLAY_MISSING_PHONE"));
+
+    // 3. GooglePlayOnly => Play-only targets, 0 validation errors (no false IOS error).
+    let (play_rec, play_proj) = ws
+        .create_project_with_options(
+            &root_dir,
+            &CreateProjectOptions {
+                app_name: "BetaNotes".into(),
+                bundle_id: "com.beta.notes".into(),
+                version: "1.2.0".into(),
+                build_number: "4".into(),
+                primary_locale: "en-US".into(),
+                platforms: ProjectPlatformPreset::GooglePlayOnly,
+                init_template: ProjectInitTemplate::BlankMinimal,
+                custom_dir: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(play_proj.slides.len(), 2);
+    assert!(play_proj.enabled_targets.contains(&DeviceTarget::PlayPhonePortrait));
+    assert!(!play_proj.enabled_targets.contains(&DeviceTarget::IosPhone63));
+    assert!(!play_proj.export.include_app_store_icon);
+    let play_report = validate_project(&play_proj, play_rec.path.parent());
+    assert_eq!(play_report.error_count(), 0);
+    assert!(
+        !play_report
+            .items
+            .iter()
+            .any(|i| i.code == "IOS_MISSING_REQUIRED_TARGET")
+    );
+
+    // 4. Custom directory creation with same app name never overwrites the first file.
+    fs::write(ext_dir.join("keep_me.txt"), "external repo file").unwrap();
+    let (ext1, _) = ws
+        .create_project_with_options(
+            &root_dir,
+            &CreateProjectOptions {
+                app_name: "MyRepoApp".into(),
+                bundle_id: "com.repo.app".into(),
+                version: "1.0.0".into(),
+                build_number: "1".into(),
+                primary_locale: "en-US".into(),
+                platforms: ProjectPlatformPreset::Both,
+                init_template: ProjectInitTemplate::StarterCopy,
+                custom_dir: Some(ext_dir.clone()),
+            },
+        )
+        .unwrap();
+    let (ext2, _) = ws
+        .create_project_with_options(
+            &root_dir,
+            &CreateProjectOptions {
+                app_name: "MyRepoApp".into(),
+                bundle_id: "com.repo.app2".into(),
+                version: "1.0.0".into(),
+                build_number: "1".into(),
+                primary_locale: "en-US".into(),
+                platforms: ProjectPlatformPreset::Both,
+                init_template: ProjectInitTemplate::StarterCopy,
+                custom_dir: Some(ext_dir.clone()),
+            },
+        )
+        .unwrap();
+    assert_ne!(ext1.path, ext2.path);
+    assert!(ext1.path.is_file() && ext2.path.is_file());
+    assert!(is_managed_path(&starter_rec.path, Some(&root_dir)));
+    assert!(!is_managed_path(&ext1.path, Some(&root_dir)));
+
+    // 5. Save scratch project to workspace & sorting modes.
+    let mut scratch = ShipProject::demo_project();
+    scratch.app_name = "AlphaScratch".into();
+    let scratch_rec = ws
+        .save_scratch_project_to_workspace(&root_dir, &scratch)
+        .unwrap();
+    assert!(scratch_rec.path.is_file());
+    assert!(is_managed_path(&scratch_rec.path, Some(&root_dir)));
+
+    ws.toggle_pin(&ios_rec.id);
+    // Force distinct timestamps for deterministic Recent sort assertion.
+    for p in &mut ws.projects {
+        p.last_opened_at = if p.id == play_rec.id { 9999 } else { 100 };
+    }
+    assert_eq!(ws.sorted_projects_by(ProjectSortOrder::PinnedFirst)[0].id, ios_rec.id);
+    assert_eq!(ws.sorted_projects_by(ProjectSortOrder::Recent)[0].id, play_rec.id);
+    assert_eq!(
+        ws.sorted_projects_by(ProjectSortOrder::NameAsc)[0].app_name,
+        "AlphaScratch"
+    );
+
+    // 6. Duplicate managed project copies sibling asset files.
+    let asset_path = starter_rec.path.parent().unwrap().join("shot.png");
+    fs::write(&asset_path, b"fake-png-bytes").unwrap();
+    let (dup_rec, _) = ws
+        .duplicate_managed_project(&starter_rec.id, &root_dir, "AquaTrack Copy", "com.aqua.copy")
+        .unwrap();
+    let dup_asset = dup_rec.path.parent().unwrap().join("shot.png");
+    assert!(dup_asset.is_file(), "Sibling asset should be copied on managed duplicate");
+    assert_eq!(fs::read(&dup_asset).unwrap(), b"fake-png-bytes");
+
+    // 7. Relink moved project & prune missing entries.
+    let moved_path = dir.join("moved_alpha.shipapp.json");
+    fs::rename(&scratch_rec.path, &moved_path).unwrap();
+    assert!(!ws.find_by_id(&scratch_rec.id).unwrap().is_file_present());
+    let (relinked, _) = ws.relink_project_path(&scratch_rec.id, &moved_path).unwrap();
+    assert!(relinked.is_file_present());
+    assert_eq!(relinked.id, scratch_rec.id);
+
+    fs::remove_file(&ext2.path).unwrap();
+    let pruned = ws.prune_missing_projects();
+    assert_eq!(pruned, 1);
+    assert!(ws.find_by_id(&ext2.id).is_none());
+
+    // 8. Safe delete: managed project deletes its folder; external project deletes only JSON file.
+    let dup_dir = dup_rec.path.parent().unwrap().to_path_buf();
+    ws.remove_project_in_root(&dup_rec.id, true, Some(&root_dir))
+        .unwrap();
+    assert!(!dup_dir.exists(), "Managed project dir should be deleted");
+
+    ws.remove_project_in_root(&ext1.id, true, Some(&root_dir))
+        .unwrap();
+    assert!(!ext1.path.exists(), "External project JSON should be deleted");
+    assert!(
+        ext_dir.join("keep_me.txt").is_file(),
+        "External sibling file must NEVER be deleted"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -771,6 +771,77 @@ pub struct AppVersionEntry {
     pub snapshot: VersionSnapshot,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectPlatformPreset {
+    #[default]
+    Both,
+    AppStoreOnly,
+    GooglePlayOnly,
+}
+
+impl ProjectPlatformPreset {
+    pub const ALL: &'static [Self] = &[Self::Both, Self::AppStoreOnly, Self::GooglePlayOnly];
+
+    pub fn includes_app_store(self) -> bool {
+        matches!(self, Self::Both | Self::AppStoreOnly)
+    }
+
+    pub fn includes_google_play(self) -> bool {
+        matches!(self, Self::Both | Self::GooglePlayOnly)
+    }
+
+    pub fn label(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::Both => "iOS & Google Play",
+            Self::AppStoreOnly => lang.pick("Chỉ iOS App Store", "iOS App Store Only"),
+            Self::GooglePlayOnly => lang.pick("Chỉ Google Play", "Google Play Only"),
+        }
+    }
+
+    pub fn short_badge(self) -> &'static str {
+        match self {
+            Self::Both => "iOS • Play",
+            Self::AppStoreOnly => "iOS",
+            Self::GooglePlayOnly => "Play",
+        }
+    }
+
+    pub fn default_targets(self) -> Vec<DeviceTarget> {
+        match self {
+            Self::Both => vec![
+                DeviceTarget::IosPhone63,
+                DeviceTarget::IosPhone69,
+                DeviceTarget::PlayPhonePortrait,
+            ],
+            Self::AppStoreOnly => vec![DeviceTarget::IosPhone63, DeviceTarget::IosPhone69],
+            Self::GooglePlayOnly => vec![DeviceTarget::PlayPhonePortrait],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectInitTemplate {
+    #[default]
+    StarterCopy,
+    BlankMinimal,
+}
+
+impl ProjectInitTemplate {
+    pub const ALL: &'static [Self] = &[Self::StarterCopy, Self::BlankMinimal];
+
+    pub fn label(self, lang: UiLang) -> &'static str {
+        match self {
+            Self::StarterCopy => lang.pick(
+                "Bộ mẫu khởi đầu (4 slides)",
+                "Starter Template (4 slides)",
+            ),
+            Self::BlankMinimal => lang.pick("Dự án trống gọn nhẹ", "Clean Blank Project"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ShipProject {
     #[serde(default = "default_schema_version")]
@@ -782,6 +853,8 @@ pub struct ShipProject {
     pub app_version: String,
     #[serde(default = "default_build_number")]
     pub build_number: String,
+    #[serde(default)]
+    pub target_platforms: ProjectPlatformPreset,
     #[serde(default = "default_locale")]
     pub active_locale: String,
     #[serde(default)]
@@ -957,6 +1030,7 @@ impl ShipProject {
             bundle_id: "vn.haubn.shipapp".into(),
             app_version: default_app_version(),
             build_number: default_build_number(),
+            target_platforms: ProjectPlatformPreset::Both,
             active_locale: "en-US".into(),
             locales: vec![
                 LocaleEntry {
@@ -1114,6 +1188,156 @@ impl ShipProject {
         proj.fill_starter_copy_for_locale(&code);
         proj.sync_active_to_versions();
         proj
+    }
+
+    pub fn apply_platform_preset(&mut self, preset: ProjectPlatformPreset) {
+        self.target_platforms = preset;
+        self.enabled_targets = preset.default_targets();
+        self.export.include_app_store_icon = preset.includes_app_store();
+        self.export.include_ios_iconset = preset.includes_app_store();
+        self.export.include_google_play_icon = preset.includes_google_play();
+        self.export.include_feature_graphic = preset.includes_google_play();
+        self.export.include_android_mipmap = preset.includes_google_play();
+    }
+
+    pub fn new_configured(
+        app_name: &str,
+        bundle_id: &str,
+        version: &str,
+        build_number: &str,
+        primary_locale: &str,
+        platforms: ProjectPlatformPreset,
+        template: ProjectInitTemplate,
+    ) -> Self {
+        let name = app_name.trim();
+        let trimmed_loc = primary_locale.trim();
+        let (loc_code, loc_name) = if let Some(spec) = crate::specs::find_store_locale(trimmed_loc) {
+            (spec.code.to_string(), spec.native_name.to_string())
+        } else if trimmed_loc.is_empty() {
+            ("en-US".to_string(), "English (US)".to_string())
+        } else {
+            (trimmed_loc.to_string(), trimmed_loc.to_string())
+        };
+        let ver = if version.trim().is_empty() {
+            "1.0.0".to_string()
+        } else {
+            version.trim().to_string()
+        };
+        let build = if build_number.trim().is_empty() {
+            "1".to_string()
+        } else {
+            build_number.trim().to_string()
+        };
+
+        let mut project = match template {
+            ProjectInitTemplate::StarterCopy => {
+                let mut proj = Self::demo_project_for_locale(&loc_code);
+                proj.app_name = name.to_string();
+                proj.bundle_id = bundle_id.trim().to_string();
+                proj.app_version = ver;
+                proj.build_number = build;
+                let locales_list: Vec<String> =
+                    proj.locales.iter().map(|l| l.code.clone()).collect();
+                proj.feature_graphic.texts.clear();
+                for lc in locales_list {
+                    proj.feature_graphic
+                        .texts
+                        .insert(lc.clone(), starter_banner_text(&lc, name));
+                }
+                proj
+            }
+            ProjectInitTemplate::BlankMinimal => {
+                let mut proj = Self::demo_project();
+                proj.app_name = name.to_string();
+                proj.bundle_id = bundle_id.trim().to_string();
+                proj.app_version = ver;
+                proj.build_number = build;
+                proj.active_locale = loc_code.clone();
+                proj.locales = vec![LocaleEntry {
+                    code: loc_code.clone(),
+                    name: loc_name,
+                }];
+                proj.store_listings.clear();
+                proj.custom_templates.clear();
+
+                let slide_count = if platforms.includes_google_play() {
+                    2
+                } else {
+                    1
+                };
+                let mut slides = Vec::with_capacity(slide_count);
+                for idx in 0..slide_count {
+                    let mut texts = BTreeMap::new();
+                    texts.insert(
+                        loc_code.clone(),
+                        LocalizedSlideText {
+                            badge: String::new(),
+                            headline: if idx == 0 {
+                                name.to_string()
+                            } else {
+                                String::new()
+                            },
+                            subtitle: String::new(),
+                        },
+                    );
+                    let background = if idx == 0 {
+                        BackgroundStyle::MeshGlow {
+                            base: HexColor::rgb(13, 12, 34),
+                            glow_primary: HexColor::rgb(124, 58, 237),
+                            glow_secondary: HexColor::rgb(14, 165, 233),
+                            show_grid: true,
+                        }
+                    } else {
+                        BackgroundStyle::LinearGradient {
+                            start: HexColor::rgb(15, 23, 42),
+                            mid: Some(HexColor::rgb(30, 58, 138)),
+                            end: HexColor::rgb(6, 182, 212),
+                            angle_deg: 145.0,
+                        }
+                    };
+                    slides.push(SlideConfig {
+                        id: format!("slide_{:02}", idx + 1),
+                        screenshot_path: None,
+                        localized_screenshots: BTreeMap::new(),
+                        texts,
+                        background,
+                        background_image_path: None,
+                        localized_background_images: BTreeMap::new(),
+                        decoration: DecorationStyle::None,
+                        layout: SlideLayout::TextTop,
+                        device_frame: DeviceFrameStyle::Auto,
+                        device_scale: 1.0,
+                        device_offset_x: 0.0,
+                        device_offset_y: 0.0,
+                        text_offset_y: 0.0,
+                        headline_color: HexColor::WHITE,
+                        subtitle_color: default_subtitle_color(),
+                        badge_bg: HexColor::rgba(139, 92, 246, 90),
+                        badge_text_color: HexColor::rgb(237, 233, 254),
+                        headline_scale: 1.0,
+                        font_family: default_font_family(),
+                        show_shadow: true,
+                        overlays: Vec::new(),
+                    });
+                }
+                proj.slides = slides;
+                proj.feature_graphic.texts.clear();
+                proj.feature_graphic.texts.insert(
+                    loc_code,
+                    LocalizedBannerText {
+                        badge: String::new(),
+                        headline: name.to_string(),
+                        tagline: String::new(),
+                    },
+                );
+                proj
+            }
+        };
+
+        project.apply_platform_preset(platforms);
+        project.versions.clear();
+        project.ensure_active_version_entry();
+        project
     }
 
     pub fn app_slug(&self) -> String {
